@@ -57,10 +57,10 @@ const TripGlobe = forwardRef<TripGlobeHandle, { stops: Stop[]; width: number; he
         rec = new MediaRecorder(canvas.captureStream(30), type ? { mimeType: type } : undefined);
         rec.ondataavailable = (e) => e.data.size && chunks.push(e.data); rec.start();
       }
-      g.current?.pointOfView({ lat: stops[0].lat, lng: stops[0].lng, altitude: 2 }, 1200);
-      setPlane(stops[0]);
+      g.current?.pointOfView({ lat: stops[0]!.lat, lng: stops[0]!.lng, altitude: 2 }, 1200);
+      setPlane(stops[0]!);
       await new Promise((r) => setTimeout(r, 1500));
-      for (let i = 1; i < stops.length; i++) { await fly(stops[i - 1], stops[i], 3000); await new Promise((r) => setTimeout(r, 600)); }
+      for (let i = 1; i < stops.length; i++) { await fly(stops[i - 1]!, stops[i]!, 3000); await new Promise((r) => setTimeout(r, 600)); }
       playing.current = false;
       if (!rec) return null;
       await new Promise((r) => { rec!.onstop = r; rec!.stop(); });
@@ -68,7 +68,7 @@ const TripGlobe = forwardRef<TripGlobeHandle, { stops: Stop[]; width: number; he
     },
   }));
 
-  const arcs = stops.slice(1).map((s, i) => ({ startLat: stops[i].lat, startLng: stops[i].lng, endLat: s.lat, endLng: s.lng }));
+  const arcs = stops.slice(1).map((s, i) => ({ startLat: stops[i]!.lat, startLng: stops[i]!.lng, endLat: s.lat, endLng: s.lng }));
   return (
     <Globe
       ref={g} width={width} height={height} backgroundColor="rgba(0,0,0,0)"
