@@ -163,3 +163,12 @@ body { font-family: var(--font-sans); }
 .btn-primary:hover { filter: brightness(1.1) } .btn-primary:disabled, .btn-ghost:disabled { opacity:.45 }
 .btn-ghost { border-radius: var(--radius); border:1px solid var(--border); padding:.7rem 1rem; font-weight:600; font-size:.9rem; }
 .globe-bg { background: radial-gradient(circle at 50% 45%, oklch(0.26 0.05 250), var(--background) 70%); overflow:hidden; }
+
+.glass { background: color-mix(in oklab, var(--card) 70%, transparent); backdrop-filter: blur(14px); border: 1px solid var(--border); }
+.icon-btn { display:inline-grid; place-items:center; height:2.25rem; width:2.25rem; border-radius: 999px; color: var(--muted-foreground); transition: background .2s, color .2s; }
+.icon-btn:hover { background: var(--secondary); color: var(--foreground); }
+.card-lift { transition: transform .25s, border-color .25s; } .card-lift:hover { transform: translateY(-2px); border-color: color-mix(in oklab, var(--primary) 50%, transparent); }
+.date-inline { background: transparent; font-size: .75rem; color: var(--muted-foreground); border-radius: .375rem; padding: 0 .25rem; margin-left: -.25rem; color-scheme: dark; }
+.date-inline:hover, .date-inline:focus { background: var(--secondary); color: var(--foreground); outline: none; }
+.field { color-scheme: dark; }
+.google-btn { display:flex; width:100%; align-items:center; justify-content:center; gap:10px; border-radius: var(--radius); padding: .65rem 12px; font-weight:500; font-size:14px; background:#131314; color:#E3E3E3; border:1px solid #8E918F; }
