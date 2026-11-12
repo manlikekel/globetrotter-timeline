@@ -22,13 +22,15 @@ const TripGlobe = forwardRef<TripGlobeHandle, { stops: Stop[]; width: number; he
   useEffect(() => {
     const c = g.current?.controls(); if (c) { c.autoRotate = true; c.autoRotateSpeed = 0.6; }
   }, []);
+  const prevLen = useRef(-1);
   useEffect(() => {
+    const prev = prevLen.current; prevLen.current = stops.length;
     const last = stops[stops.length - 1];
-    if (!last || playing.current) return;
-    const prev = stops[stops.length - 2];
-    if (!prev) { g.current?.pointOfView({ lat: last.lat, lng: last.lng, altitude: 2 }, 1500); setPlane(last); return; }
-    fly(prev, last, 2500);
-  }, [stops.length]); // eslint-disable-line
+    if (!last || playing.current) { if (!last) setPlane(null); return; }
+    const before = stops[stops.length - 2];
+    if (prev === -1 || stops.length <= prev || !before) { g.current?.pointOfView({ lat: last.lat, lng: last.lng, altitude: 2 }, 1500); setPlane(last); return; }
+    fly(before, last, 2500);
+  }, [stops]); // eslint-disable-line
 
   function fly(a: Stop, b: Stop, ms: number) {
     return new Promise<void>((res) => {
