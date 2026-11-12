@@ -14,7 +14,77 @@ export type Database = {
   }
   public: {
     Tables: {
-      [_ in never]: never
+      stops: {
+        Row: {
+          country: string
+          created_at: string
+          date: string
+          id: string
+          label: string
+          lat: number
+          lng: number
+          position: number
+          state: string
+          trip_id: string
+          user_id: string
+        }
+        Insert: {
+          country: string
+          created_at?: string
+          date: string
+          id?: string
+          label: string
+          lat: number
+          lng: number
+          position?: number
+          state?: string
+          trip_id: string
+          user_id?: string
+        }
+        Update: {
+          country?: string
+          created_at?: string
+          date?: string
+          id?: string
+          label?: string
+          lat?: number
+          lng?: number
+          position?: number
+          state?: string
+          trip_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "stops_trip_id_fkey"
+            columns: ["trip_id"]
+            isOneToOne: false
+            referencedRelation: "trips"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      trips: {
+        Row: {
+          created_at: string
+          id: string
+          name: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          name?: string
+          user_id?: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          name?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
