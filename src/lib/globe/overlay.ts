@@ -42,6 +42,8 @@ export function drawLabels(
   numberOf: (s: Stop) => number = (s) => stops.indexOf(s) + 1,
   /** Tags stay above this line, clear of the captions. */
   floor = Infinity,
+  /** How far above its place a tag floats. */
+  lift = 74,
 ) {
   type Box = { x: number; y: number; w: number; h: number };
   const taken: Box[] = [];
@@ -68,7 +70,7 @@ export function drawLabels(
     const nameW = g.measureText(name).width;
     g.font = `700 ${11 * ui}px ${SANS}`;
     const badge = Math.max(20 * ui, g.measureText(nums).width + 12 * ui);
-    const box: Box = { w: badge + nameW + 20 * ui, h: 28 * ui, x: 0, y: at.y - 74 * ui };
+    const box: Box = { w: badge + nameW + 20 * ui, h: 28 * ui, x: 0, y: at.y - lift * ui };
     box.x = at.x - box.w / 2;
     const { width, height } = g.canvas;
     if (box.x + box.w < 0 || box.x > width || box.y + box.h < 0 || box.y > height) continue;
