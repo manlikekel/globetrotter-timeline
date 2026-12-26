@@ -1,14 +1,24 @@
-# Welcome to your Lovable project
+# GlobeTrotter Timeline
+
+Create an app where i input place i traveled to and the date 
+
+Then on the previews side there is a 3d roating map of the word 
+
+Pint to my first location
+
+As i add way points, select state and country around the world from a drop down menu, as i select the preview map moves me on a plane to the next ways point on the map and so on 
+
+And at he end i can make it a video and export
 
 This project was built with [Lovable](https://lovable.dev).
 
 ## Build with Lovable
 
-Open your project in the [Lovable editor](https://lovable.dev) and keep building.
+Continue developing this project in the [Lovable editor](https://lovable.dev/projects/9f233ff6-3caa-41c2-9604-f22cb5b85a0a).
 
 - **Ship faster**: describe what you want to build and Lovable handles the code.
-- **Stay in sync**: connect the project to GitHub and every change made in Lovable is committed straight to your repository.
-- **Full ownership**: this code is yours. Push to your repository and your changes sync back into Lovable, ready for your next prompt.
+- **Stay in sync**: every change made in Lovable is committed straight to this repository.
+- **Full ownership**: this code is yours. Push to `main` on GitHub and your changes sync back into Lovable, ready for your next prompt.
 
 ## Development
 
@@ -20,10 +30,3 @@ cd <repository-name>
 npm i
 npm run dev
 ```
-
-## Built with
-
-- TanStack Start
-- TypeScript
-- React
-- Tailwind CSS
