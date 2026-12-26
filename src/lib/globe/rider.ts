@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Rider } from "@/lib/studio";
 import { paint } from "./plane";
+import type { Mood } from "./timeline";
 
 /*
  * A cartoon traveller astride the plane as if it were a motorbike. Sizes are in plane lengths and
@@ -37,8 +38,13 @@ export class RiderModel {
   private grip: THREE.Mesh;
   private wave = new THREE.Group();
   private scarf: THREE.Group[] = [];
+  private topper = new THREE.Group();
+  private under = new THREE.Group();
+  private hats = new Map<string, THREE.Group>();
+  private wearing = "";
+  private faces = new Map<Mood, THREE.Texture>();
 
-  constructor(look: Rider) {
+  constructor(private look: Rider) {
     const { skin, jacket } = look;
     const dark = "#1d2330";
     const chrome = "#d5dde6";
@@ -88,7 +94,7 @@ export class RiderModel {
     this.wave.position.copy(SHOULDER);
 
     this.skin = new THREE.MeshStandardMaterial({
-      map: face(look),
+      map: this.face("smile"),
       roughness: 0.62,
       transparent: true,
     });
@@ -122,6 +128,12 @@ export class RiderModel {
     this.group.add(this.mesh(body), this.grip, this.wave, this.head);
   }
 
+  private face(mood: Mood) {
+    let t = this.faces.get(mood);
+    if (!t) this.faces.set(mood, (t = drawFace(this.look, mood)));
+    return t;
+  }
+
   private mesh(parts: THREE.BufferGeometry[]) {
     const geometry = mergeGeometries(parts)!;
     parts.forEach((p) => p.dispose());
@@ -148,9 +160,13 @@ export class RiderModel {
           .scale(1, 1.08, 0.98),
         colour,
       );
+    // Hair and hats go in their own piece, swapped out when a country's hat goes on.
+    const topper: THREE.BufferGeometry[] = [];
+    const under: THREE.BufferGeometry[] = [];
+    if (hair !== "bald") under.push(cap(1.035, hairColour, 1.32, 0.42));
     const covered = headwear === "helmet" || headwear === "cap";
     if (hair === "low" || (covered && hair !== "bald" && hair !== "locs" && hair !== "long"))
-      parts.push(cap(1.035, hairColour, 1.32, 0.42));
+      topper.push(cap(1.035, hairColour, 1.32, 0.42));
     else if (hair === "afro") {
       // Lots of small puffs read as texture even when tiny.
       for (let i = 0; i < 90; i++) {
@@ -160,7 +176,7 @@ export class RiderModel {
         const p = V(Math.cos(a) * q, y, Math.sin(a) * q).applyAxisAngle(V(1, 0, 0), -0.45);
         // Keep the forehead and glasses clear
         if (p.z > 0.3 && p.y < 0.62) continue;
-        parts.push(
+        topper.push(
           paint(
             new THREE.IcosahedronGeometry(r * 0.27, 1).translate(
               p.x * r * 1.2,
@@ -172,7 +188,7 @@ export class RiderModel {
         );
       }
     } else if (hair === "locs" || hair === "long") {
-      parts.push(cap(1.06, hairColour, 1.36, 0.45));
+      topper.push(cap(1.06, hairColour, 1.36, 0.45));
       const n = hair === "locs" ? 17 : 26;
       for (let i = 0; i < n; i++) {
         // From one temple round the back to the other
@@ -182,12 +198,14 @@ export class RiderModel {
           .clone()
           .multiply(V(1.16, 0, 1.2))
           .setY(-r * (hair === "locs" ? 1.25 + (i % 3) * 0.12 : 1.5));
-        parts.push(paint(limb(top, low, hair === "locs" ? 0.011 : 0.014), hairColour));
+        const strand = paint(limb(top, low, hair === "locs" ? 0.011 : 0.014), hairColour);
+        topper.push(strand);
+        under.push(strand.clone());
       }
     }
     if (headwear === "helmet") {
-      parts.push(cap(1.13, "#e5383b", 1.5, 0.42));
-      parts.push(
+      topper.push(cap(1.13, "#e5383b", 1.5, 0.42));
+      topper.push(
         paint(
           new THREE.TorusGeometry(r * 1.135, 0.006, 8, 48, Math.PI)
             .rotateY(Math.PI / 2)
@@ -197,8 +215,8 @@ export class RiderModel {
         ),
       );
     } else if (headwear === "cap") {
-      parts.push(cap(1.09, "#20293a", 1.36, 0.22));
-      parts.push(
+      topper.push(cap(1.09, "#20293a", 1.36, 0.22));
+      topper.push(
         paint(
           new THREE.CylinderGeometry(r * 0.8, r * 0.8, 0.008, 32, 1, false, -Math.PI / 2, Math.PI)
             .scale(1, 1, 1.1)
@@ -208,14 +226,14 @@ export class RiderModel {
         ),
       );
     } else if (headwear === "headset") {
-      parts.push(
+      topper.push(
         paint(
           new THREE.TorusGeometry(r * 1.13, 0.009, 10, 40, Math.PI).scale(1, 1.12, 1),
           "#20293a",
         ),
       );
       for (const s of [1, -1])
-        parts.push(
+        topper.push(
           paint(
             new THREE.CylinderGeometry(0.04, 0.04, 0.03, 24)
               .rotateZ(Math.PI / 2)
@@ -223,13 +241,14 @@ export class RiderModel {
             "#3a9b5c",
           ),
         );
-      parts.push(
+      topper.push(
         paint(limb(V(r * 1.1, -0.025, 0.02), V(0.05, -0.068, r * 1.0), 0.005), "#20293a"),
         paint(ball(V(0.045, -0.069, r * 1.02), 0.012), "#20293a"),
       );
     }
     if (eyewear !== "none") {
       const goggles = eyewear === "goggles";
+      const into = goggles ? topper : parts;
       const glass = eyewear === "glasses" ? "" : goggles ? "#8fd3ff" : "#10151f";
       const frame = goggles ? "#8a5a2b" : eyewear === "glasses" ? "#141820" : "#d8a83a";
       // Goggles rest on the forehead so the eyes stay visible.
@@ -242,26 +261,45 @@ export class RiderModel {
             .rotateX(goggles ? -0.62 : -0.1)
             .rotateY(s * 0.3)
             .translate(s * 0.05, y, z);
-        parts.push(
+        into.push(
           paint(place(new THREE.TorusGeometry(0.036, goggles ? 0.01 : 0.0055, 12, 36)), frame),
         );
         if (glass)
-          parts.push(
-            paint(place(new THREE.SphereGeometry(0.036, 24, 16).scale(1, 1, 0.22)), glass),
-          );
-        parts.push(
+          into.push(paint(place(new THREE.SphereGeometry(0.036, 24, 16).scale(1, 1, 0.22)), glass));
+        into.push(
           paint(limb(V(s * 0.09, y, z * 0.86), V(s * r * 1.03, y * 0.8, 0), 0.0045), frame),
         );
       }
-      parts.push(paint(limb(V(-0.014, y, z * 1.06), V(0.014, y, z * 1.06), 0.005), frame));
+      into.push(paint(limb(V(-0.014, y, z * 1.06), V(0.014, y, z * 1.06), 0.005), frame));
     }
     this.head.add(skull, this.mesh(parts));
+    if (topper.length) this.topper.add(this.mesh(topper));
+    if (under.length) this.under.add(this.mesh(under));
+    this.under.visible = false;
+    this.head.add(this.topper, this.under);
     this.head.position.copy(HEAD);
     this.head.rotation.order = "YXZ";
   }
 
-  /** Poses the rider at a moment in the film, smiling towards `camera` (in plane coordinates). */
-  pose(time: number, waving: boolean, camera: THREE.Vector3) {
+  /** Puts on a hat in a country's colours, or null for the traveller's own look. */
+  wear(hat: Hat | null) {
+    const key = hat ? `${hat.shape} ${hat.code}` : "";
+    if (key === this.wearing) return;
+    this.wearing = key;
+    this.hats.forEach((h, k) => (h.visible = k === key));
+    this.topper.visible = !hat;
+    this.under.visible = !!hat;
+    if (hat && !this.hats.has(key)) {
+      const made = makeHat(hat);
+      this.hats.set(key, made);
+      this.head.add(made);
+    }
+  }
+
+  /** Poses the rider at a moment in the film, facing `camera` (in the rider's own coordinates). */
+  pose(time: number, mood: Mood, camera: THREE.Vector3) {
+    const waving = mood === "cheer";
+    this.skin.map = this.face(waving ? "smile" : mood);
     const to = camera.clone().sub(HEAD);
     let yaw = Math.atan2(to.x, to.z);
     const most = 2.7;
@@ -269,8 +307,28 @@ export class RiderModel {
     if (yaw > most || yaw < -most - 0.4) yaw = most;
     else if (yaw < -most) yaw = -most + ((-most - yaw) / 0.4) * most * 2;
     const pitch = THREE.MathUtils.clamp(Math.atan2(to.y, Math.hypot(to.x, to.z)), -0.3, 0.85);
-    this.head.rotation.set(-pitch + Math.sin(time * 7) * 0.03, yaw, Math.sin(time * 3.4) * 0.07);
-    this.head.position.y = HEAD.y + Math.abs(Math.sin(time * 5)) * 0.006;
+    const { rotation, position } = this.head;
+    position.copy(HEAD);
+    this.group.rotation.x = 0;
+    this.group.position.x = 0;
+    if (mood === "doze") {
+      // Chin sinks slowly, then jerks back up.
+      const nod = (time * 0.45) % 1;
+      const sink = nod < 0.85 ? nod / 0.85 : (1 - nod) / 0.15;
+      rotation.set(-pitch * 0.45 + 0.1 + sink * 0.24, yaw * 0.75, 0.2);
+      position.y -= sink * 0.012;
+    } else {
+      rotation.set(-pitch + Math.sin(time * 7) * 0.03, yaw, Math.sin(time * 3.4) * 0.07);
+      position.y += Math.abs(Math.sin(time * 5)) * 0.006;
+    }
+    if (mood === "wow") {
+      this.group.rotation.x = -0.16 + Math.sin(time * 31) * 0.012;
+      rotation.x -= 0.1;
+    }
+    if (mood === "cold") {
+      this.group.position.x = Math.sin(time * 75) * 0.0045;
+      rotation.z = Math.sin(time * 61) * 0.045;
+    }
     this.grip.visible = !waving;
     this.wave.visible = waving;
     this.wave.rotation.z = 0.05 + Math.sin(time * 9) * 0.28;
@@ -279,17 +337,28 @@ export class RiderModel {
       l.rotation.y = Math.sin(time * 7 - i * 0.7) * 0.16;
     });
   }
+  /** Top of the head in world space, for words that float beside it. */
+  crown(out = new THREE.Vector3()) {
+    return this.group.localToWorld(out.copy(HEAD).setY(HEAD.y + HEAD_R));
+  }
 
   dispose() {
     this.group.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
-    this.skin.map?.dispose();
+    this.faces.forEach((t) => t.dispose());
+    this.hats.forEach((h) =>
+      h.traverse((o) => {
+        const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+        m?.map?.dispose();
+        m?.dispose();
+      }),
+    );
     this.skin.dispose();
     this.solid.dispose();
   }
 }
 
 /** Cartoon face, painted flat and wrapped round the skull. */
-function face({ skin, beard, hairColour }: Rider) {
+function drawFace({ skin, beard, hairColour }: Rider, mood: Mood) {
   const c = document.createElement("canvas");
   c.width = 2048;
   c.height = 1024;
@@ -332,56 +401,167 @@ function face({ skin, beard, hairColour }: Rider) {
   }
   oval(-232, 78, 54, 38, "rgba(255,110,90,.16)");
   oval(232, 78, 54, 38, "rgba(255,110,90,.16)");
+  const brows = mood === "wow" ? -34 : 0;
   for (const s of [-1, 1]) {
-    oval(s * 132, -72, 62, 74, "#ffffff");
+    if (mood === "doze") {
+      // Closed, resting on the lashes
+      g.strokeStyle = shade;
+      g.lineWidth = 15;
+      g.beginPath();
+      g.arc(s * 132, -92, 56, Math.PI * 0.12, Math.PI * 0.88);
+      g.stroke();
+      continue;
+    }
+    const wide = mood === "wow" ? 1.2 : 1;
+    oval(s * 132, -72, 62 * wide, 74 * wide, "#ffffff");
     oval(s * 127, -66, 41, 48, "#3b2314");
     oval(s * 127, -65, 23, 28, "#0c0705");
     oval(s * 127 + 15, -86, 13, 15, "#ffffff");
     g.strokeStyle = hairColour;
     g.lineWidth = 24;
     g.beginPath();
-    g.moveTo(s * 72, -182);
-    g.quadraticCurveTo(s * 136, -222, s * 208, -176);
+    g.moveTo(s * 72, -182 + brows);
+    g.quadraticCurveTo(s * 136, -222 + brows, s * 208, -176 + brows);
     g.stroke();
   }
-  // Upper lids, creased by the smile
-  g.strokeStyle = shade;
-  g.lineWidth = 9;
-  for (const s of [-1, 1]) {
-    g.beginPath();
-    g.ellipse(s * 132, -72, 63, 75, 0, Math.PI * 1.1, Math.PI * 1.9);
-    g.stroke();
+  if (mood !== "doze" && mood !== "wow") {
+    // Upper lids, creased by the smile
+    g.strokeStyle = shade;
+    g.lineWidth = 9;
+    for (const s of [-1, 1]) {
+      g.beginPath();
+      g.ellipse(s * 132, -72, 63, 75, 0, Math.PI * 1.1, Math.PI * 1.9);
+      g.stroke();
+    }
   }
-  // Warm open smile
-  g.beginPath();
-  g.moveTo(-122, 122);
-  g.quadraticCurveTo(0, 166, 122, 122);
-  g.quadraticCurveTo(96, 236, 0, 238);
-  g.quadraticCurveTo(-96, 236, -122, 122);
-  g.closePath();
-  g.fillStyle = "#6b2230";
-  g.fill();
-  g.save();
-  g.clip();
-  oval(0, 250, 66, 38, "#d9707a");
-  g.fillStyle = "#fffdf8";
-  g.beginPath();
-  g.moveTo(-124, 116);
-  g.quadraticCurveTo(0, 162, 124, 116);
-  g.lineTo(104, 158);
-  g.quadraticCurveTo(0, 194, -104, 158);
-  g.fill();
-  g.restore();
-  g.strokeStyle = shade;
-  g.lineWidth = 9;
-  g.stroke();
-  for (const s of [-1, 1]) {
+  if (mood === "wow") {
+    oval(0, 178, 62, 78, "#6b2230");
+    oval(0, 222, 40, 26, "#d9707a");
+  } else if (mood === "doze") {
+    oval(0, 160, 30, 24, "#6b2230");
+  } else if (mood === "cold") {
+    // Teeth chattering in a wobbly line
+    g.fillStyle = "#fffdf8";
+    g.strokeStyle = shade;
+    g.lineWidth = 9;
     g.beginPath();
-    g.arc(s * 128, 120, 20, s > 0 ? -1 : Math.PI - 0.9, s > 0 ? 0.9 : Math.PI + 1);
+    g.roundRect(-104, 128, 208, 62, 22);
+    g.fill();
     g.stroke();
+    g.lineWidth = 6;
+    g.beginPath();
+    g.moveTo(-104, 159);
+    for (let x = -78; x <= 104; x += 26) g.lineTo(x, 159 + (((x + 78) / 26) % 2 ? 9 : -9));
+    for (let x = -66; x <= 66; x += 33) {
+      g.moveTo(x, 130);
+      g.lineTo(x, 188);
+    }
+    g.stroke();
+    oval(0, 10, 70, 46, "rgba(255,70,70,.35)");
+  } else {
+    // Warm open smile
+    g.beginPath();
+    g.moveTo(-122, 122);
+    g.quadraticCurveTo(0, 166, 122, 122);
+    g.quadraticCurveTo(96, 236, 0, 238);
+    g.quadraticCurveTo(-96, 236, -122, 122);
+    g.closePath();
+    g.fillStyle = "#6b2230";
+    g.fill();
+    g.save();
+    g.clip();
+    oval(0, 250, 66, 38, "#d9707a");
+    g.fillStyle = "#fffdf8";
+    g.beginPath();
+    g.moveTo(-124, 116);
+    g.quadraticCurveTo(0, 162, 124, 116);
+    g.lineTo(104, 158);
+    g.quadraticCurveTo(0, 194, -104, 158);
+    g.fill();
+    g.restore();
+    g.strokeStyle = shade;
+    g.lineWidth = 9;
+    g.stroke();
+    for (const s of [-1, 1]) {
+      g.beginPath();
+      g.arc(s * 128, 120, 20, s > 0 ? -1 : Math.PI - 0.9, s > 0 ? 0.9 : Math.PI + 1);
+      g.stroke();
+    }
   }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;
   return t;
+}
+
+export type Hat = { code: string; shape: "beanie" | "sunhat" | "cap"; flag: HTMLImageElement };
+
+/** A hat that suits the weather, wrapped in the country's flag. */
+function makeHat({ shape, flag }: Hat) {
+  const r = HEAD_R;
+  const c = document.createElement("canvas");
+  c.width = 1024;
+  c.height = 512;
+  const g = c.getContext("2d")!;
+  // Once across the front and once across the back.
+  for (const x of [0, 512]) g.drawImage(flag, x, 0, 512, 512);
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 8;
+  const cloth = new THREE.MeshStandardMaterial({
+    map,
+    roughness: 0.8,
+    transparent: true,
+    side: THREE.DoubleSide,
+  });
+  const trim = new THREE.MeshStandardMaterial({
+    color: shape === "sunhat" ? "#ead09a" : shape === "beanie" ? "#ffffff" : "#20293a",
+    roughness: 0.85,
+    transparent: true,
+    side: THREE.DoubleSide,
+  });
+  const group = new THREE.Group();
+  const add = (geometry: THREE.BufferGeometry, m: THREE.Material) => {
+    const mesh = new THREE.Mesh(geometry, m);
+    mesh.renderOrder = 5;
+    group.add(mesh);
+  };
+  const crown = (size: number, tall: number) =>
+    new THREE.SphereGeometry(r * size, 48, 28, 0, Math.PI * 2, 0, 1.42).scale(1, tall, 0.98);
+  if (shape === "beanie") {
+    add(crown(1.13, 1.2), cloth);
+    add(
+      new THREE.TorusGeometry(r * 1.1, 0.02, 14, 48).rotateX(Math.PI / 2).translate(0, r * 0.2, 0),
+      trim,
+    );
+    add(new THREE.IcosahedronGeometry(0.038, 2).translate(0, r * 1.4, 0), trim);
+  } else if (shape === "sunhat") {
+    add(crown(1.09, 1.14), cloth);
+    const brim = new THREE.LatheGeometry(
+      [1.0, 1.35, 1.7, 1.95].map((x, i) => new THREE.Vector2(r * x, [0, 0.004, 0, -0.012][i])),
+      56,
+    );
+    add(brim.translate(0, r * 0.36, 0), trim);
+  } else {
+    add(crown(1.09, 1.12), cloth);
+    const peak = new THREE.CylinderGeometry(
+      r * 0.82,
+      r * 0.82,
+      0.009,
+      32,
+      1,
+      false,
+      -Math.PI / 2,
+      Math.PI,
+    );
+    add(
+      peak
+        .scale(1, 1, 1.15)
+        .rotateX(0.12)
+        .translate(0, r * 0.32, r * 0.8),
+      trim,
+    );
+  }
+  group.rotation.x = -0.24;
+  return group;
 }

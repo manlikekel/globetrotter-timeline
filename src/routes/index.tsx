@@ -60,9 +60,15 @@ function Index() {
           Log every place you've been. Watch a plane fly your route across a 3D globe, then export
           it as a video.
         </p>
-        <Link to="/trips" className="btn-primary mt-7 inline-block px-8 py-3 text-base">
-          Start mapping
-        </Link>
+        <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+          <Link to="/try" className="btn-primary px-8 py-3 text-base">
+            Make a trip
+          </Link>
+          <Link to="/trips" className="btn-ghost glass px-6 py-3 text-base">
+            My trips
+          </Link>
+        </div>
+        <p className="mt-3 text-sm text-muted-foreground">No account needed to start.</p>
       </div>
     </main>
   );

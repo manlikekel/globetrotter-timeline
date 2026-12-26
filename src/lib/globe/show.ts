@@ -1,7 +1,15 @@
 import { CLIP_FPS, type LoadedMedia } from "@/lib/media";
 import { countryCodeOf } from "@/lib/places";
 import type { Studio } from "@/lib/studio";
-import { formatDate, formatKm, placeName, tripStats, type Stop } from "@/lib/trip";
+import {
+  distanceKm,
+  formatDate,
+  formatKm,
+  longestLeg,
+  placeName,
+  tripStats,
+  type Stop,
+} from "@/lib/trip";
 import { countWorld, WORLD_TOTAL } from "@/lib/world-count";
 import { flagOf } from "./flags";
 import {
@@ -17,9 +25,25 @@ import {
   smooth,
   type Ctx,
 } from "./overlay";
-import { flightData, photoAt, stampAt, tearAt, type Frame, type Timeline } from "./timeline";
+import {
+  flightData,
+  moodAt,
+  photoAt,
+  stampAt,
+  tearAt,
+  type Frame,
+  type Timeline,
+} from "./timeline";
 
-export type Show = { title: string; studio: Studio; media: Map<string, LoadedMedia[]> };
+export type Show = {
+  title: string;
+  studio: Studio;
+  media: Map<string, LoadedMedia[]>;
+  /** Trips joined together in a recap, or 0 for an ordinary film. */
+  trips: number;
+  /** Where the rider's head is, for the words beside it. */
+  head?: { x: number; y: number } | null;
+};
 
 const INK = "#b3261a";
 const PAPER = "#f6ecd6";
@@ -93,18 +117,21 @@ export function drawShow(g: Ctx, ui: number, tl: Timeline, f: Frame, show: Show,
   else {
     drawCaptions(g, ui, stops, f, film);
     if (studio.stamps) drawTally(g, ui, tl, f, film);
-    if (f.kind === "fly" && studio.hud) drawCockpit(g, ui, stops, f);
+    const flying = f.kind === "fly" && (stops[f.i]!.by ?? "plane") === "plane";
+    if (flying && studio.hud && f.closeUp === null) drawCockpit(g, ui, stops, f);
+    if (f.kind === "fly" && studio.rider.on && studio.rider.reactions)
+      drawFeeling(g, ui, tl, f, show);
     if (f.kind === "stay") {
       if (tl.stamps && tl.nth[f.i])
         drawStamp(g, ui, stops[f.i]!, tl.nth[f.i]!, f.into - stampAt(tl), f.left);
       drawPhotos(g, ui, tl, f, show.media.get(stops[f.i]!.id) ?? []);
     }
   }
-  // A flash hides the cut from the cold open to the start of the trip.
+  // A flash hides hard cuts: out of the cold open, and between trips in a recap.
   const cut =
     f.kind === "hook"
       ? 1 - f.left / 0.1
-      : tl.segments[0]!.kind === "hook" && f.kind === "stay" && f.i === 0
+      : f.kind === "stay" && (f.i === 0 ? tl.segments[0]!.kind === "hook" : stops[f.i]!.cut)
         ? 1 - f.into / 0.28
         : 0;
   if (cut > 0) {
@@ -143,6 +170,69 @@ function drawHook(g: Ctx, ui: number, stops: Stop[], f: Frame, show: Show) {
     g.fillText(line, 0, 0);
     g.restore();
   });
+  g.globalAlpha = 1;
+}
+
+/** Little words by the rider's head: snoring, shivering, or thrilled to be taking off. */
+function drawFeeling(g: Ctx, ui: number, tl: Timeline, f: Frame, show: Show) {
+  const mood = moodAt(tl, f);
+  const at = show.head;
+  if (!at || (mood !== "doze" && mood !== "cold" && mood !== "wow")) return;
+  const near = f.closeUp !== null;
+  const px = (near ? 30 : 15) * ui;
+  const t = f.into;
+  dropShadow(g, 10 * ui);
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.lineJoin = "round";
+  const word = (
+    text: string,
+    x: number,
+    y: number,
+    size: number,
+    turn: number,
+    colour: string,
+    alpha: number,
+  ) => {
+    g.save();
+    g.globalAlpha = clamp01(alpha);
+    g.translate(at.x + x, at.y + y);
+    g.rotate(turn);
+    g.font = bold(size);
+    g.lineWidth = size * 0.2;
+    g.strokeStyle = "rgba(4,10,22,.85)";
+    g.strokeText(text, 0, 0);
+    g.fillStyle = colour;
+    g.fillText(text, 0, 0);
+    g.restore();
+  };
+  if (mood === "doze")
+    for (let i = 0; i < 3; i++) {
+      const k = (t * 0.7 + i / 3) % 1;
+      const size = px * (0.6 + k * 0.9);
+      word(
+        "Z",
+        px * (1.6 + k * 2.4),
+        -px * (0.4 + k * 2.6),
+        size,
+        0.2,
+        "#ffffff",
+        Math.sin(k * Math.PI) * 1.4,
+      );
+    }
+  else if (mood === "cold")
+    word("Brrr!", px * 2.7, -px * 0.9, px, 0.12 + Math.sin(t * 55) * 0.03, "#9fe3ff", 1);
+  else
+    word(
+      "Woohoo!",
+      px * 4.6,
+      px * 0.6,
+      px,
+      -0.12,
+      AMBER,
+      smooth(t / 0.15) * smooth((0.14 - f.p) / 0.04),
+    );
+  dropShadow(g, 0);
   g.globalAlpha = 1;
 }
 
@@ -542,7 +632,7 @@ function drawFinale(g: Ctx, ui: number, tl: Timeline, f: Frame, show: Show, film
   const base = captionBase(g, ui, film);
   const max = w - 72 * ui;
   const ending = show.studio.ending.trim();
-  const y = base - (ending ? 62 : 6) * ui;
+  const y = base - ((ending ? 62 : 6) + (show.trips ? 24 : 0)) * ui;
   const shade = g.createLinearGradient(0, y - 190 * ui, 0, h);
   g.globalAlpha = smooth((f.into - start) / 0.5);
   shade.addColorStop(0, "rgba(4,10,22,0)");
@@ -564,8 +654,16 @@ function drawFinale(g: Ctx, ui: number, tl: Timeline, f: Frame, show: Show, film
   g.fillText(fit(g, big, serif, 58 * ui, max), w / 2, y - 34 * ui);
   g.fillStyle = AMBER;
   const laps = stats.km / EARTH_AROUND;
+  const rides = stops.filter((s, i) => i && !s.cut && distanceKm(stops[i - 1]!, s) > 1);
+  const flights = rides.filter((s) => (s.by ?? "plane") === "plane").length;
+  const long = show.trips ? longestLeg(stops) : null;
+  if (long) {
+    const label = `Longest: ${placeName(long.from)} → ${placeName(long.to)}, ${formatKm(distanceKm(long.from, long.to))}`;
+    g.fillText(fit(g, label, sans, 14 * ui, max), w / 2, y + 24 * ui);
+  }
   const line = [
-    `${stats.stops} stops`,
+    show.trips > 1 ? `${show.trips} trips` : `${stats.stops} stops`,
+    show.trips ? `${flights} ${flights === 1 ? "flight" : "flights"}` : "",
     formatKm(stats.km * up),
     laps >= 0.05 ? `${laps.toFixed(1)}× around the Earth` : "",
   ];

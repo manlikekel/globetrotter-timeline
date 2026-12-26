@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { filmOf } from "@/lib/globe/film";
-import { loadFlags } from "@/lib/globe/flags";
+import { flagOf, loadFlags } from "@/lib/globe/flags";
 import { captionBase, drawLabels, loadFonts } from "@/lib/globe/overlay";
 import { encodeVideo, type VideoFormat } from "@/lib/globe/encode";
 import { GlobeScene } from "@/lib/globe/scene";
@@ -11,14 +11,25 @@ import {
   flightCamera,
   frameAt,
   overview,
+  heightFor,
+  moodAt,
+  stampAt,
   turnAt,
   type Camera,
+  type Frame,
   type Timeline,
 } from "@/lib/globe/timeline";
 import type { LoadedMedia } from "@/lib/media";
-import { countryCodeOf } from "@/lib/places";
+import { countryCodeOf, likelyTransport } from "@/lib/places";
 import { DEFAULT_STUDIO, type Studio } from "@/lib/studio";
-import { angleBetween, lerpGreatCircle, type LatLng, type Stop } from "@/lib/trip";
+import {
+  angleBetween,
+  lerpGreatCircle,
+  longestLeg,
+  type LatLng,
+  type Stop,
+  type Transport,
+} from "@/lib/trip";
 
 export type TripGlobeHandle = {
   /** Plays the trip; resolves when it ends or is stopped. */
@@ -43,10 +54,18 @@ type Props = {
   studio?: Studio;
   media?: LoadedMedia[];
   song?: Song | null;
+  /** Trips joined together, for a year recap. */
+  trips?: number;
 };
 const NO_MEDIA: LoadedMedia[] = [];
 
-type Move = { from: Camera; to: Camera; route: [LatLng, LatLng] | null; start: number; ms: number };
+type Move = {
+  from: Camera;
+  to: Camera;
+  route: [LatLng, LatLng, Transport] | null;
+  start: number;
+  ms: number;
+};
 type Film = {
   timeline: Timeline;
   time: number;
@@ -64,7 +83,7 @@ class Engine {
   private g: CanvasRenderingContext2D;
   private frameId = 0;
   private stops: Stop[] = [];
-  private show: Show = { title: "", studio: DEFAULT_STUDIO, media: new Map() };
+  private show: Show = { title: "", studio: DEFAULT_STUDIO, media: new Map(), trips: 0 };
   private media: LoadedMedia[] = NO_MEDIA;
   private song: Song | null = null;
   private mood: Promise<void> = Promise.resolve();
@@ -123,7 +142,9 @@ class Engine {
     }
     this.show.title = title;
     const before = this.stops;
-    const moved = stops.length !== before.length || stops.some((s, i) => !same(s, before[i]));
+    const moved =
+      stops.length !== before.length ||
+      stops.some((s, i) => !same(s, before[i]) || s.by !== before[i]?.by);
     const grew = this.started && stops.length > before.length;
     this.stops = stops;
     const last = stops.at(-1) ?? null;
@@ -131,7 +152,8 @@ class Engine {
       this.stop();
       this.scene.setRoute(stops);
     }
-    if (moved || !same(draft, this.draft)) this.scene.setDraft(last, draft);
+    if (moved || !same(draft, this.draft))
+      this.scene.setDraft(last, draft, last && draft ? likelyTransport(last, draft) : undefined);
     this.scene.setVisited(
       [...stops, ...(draft ? [draft] : [])]
         .map((s) => countryCodeOf(s.country) ?? "")
@@ -160,14 +182,14 @@ class Engine {
       }
     } else if (moved && !grew && !hadDraft && stops.length > 1) this.glide(overview(stops));
   }
-  setStyle(studio: Studio, media: LoadedMedia[], song: Song | null) {
+  setStyle(studio: Studio, media: LoadedMedia[], song: Song | null, trips: number) {
     const byStop = new Map<string, LoadedMedia[]>();
     for (const m of media) byStop.set(m.stopId, [...(byStop.get(m.stopId) ?? []), m]);
-    this.show = { title: this.show.title, studio, media: byStop };
+    this.show = { title: this.show.title, studio, media: byStop, trips };
     this.media = media;
     this.song = song;
     this.scene.setAircraft(studio);
-    this.scene.setRider(studio.rider, studio);
+    this.scene.setRider(studio.rider);
     this.mood = this.scene.setMood(studio.mood);
     this.mood.catch(() => {});
   }
@@ -186,18 +208,21 @@ class Engine {
 
   private place(at: LatLng | null) {
     this.plane = at && { lat: at.lat, lng: at.lng };
+    this.scene.wearHat(null);
+    if (!at) return this.scene.setPlane(null, null);
     // Facing the way it arrived from the stop before.
-    const i = at ? this.stops.findIndex((s) => same(s, at)) : -1;
-    if (at) this.scene.parkPlane(this.stops[i - 1] ?? null, at, null, 0);
-    else this.scene.setPlane(null, null);
+    const i = this.stops.findIndex((s) => same(s, at));
+    if (i < 0) this.scene.setPlane(at, null);
+    else this.scene.parkPlane(this.stops[i - 1] ?? null, this.stops[i]!, null, 0);
   }
   private fly(a: LatLng, b: LatLng) {
+    const by = this.stops.find((s) => same(s, b))?.by ?? likelyTransport(a, b);
     const from = this.scene.getCamera();
     this.plane = { lat: b.lat, lng: b.lng };
     this.move = {
       from,
-      to: { lat: b.lat, lng: b.lng, alt: 1.1, tilt: 0 },
-      route: [a, this.plane],
+      to: { lat: b.lat, lng: b.lng, alt: heightFor(angleBetween(a, b)) + 0.15, tilt: 0 },
+      route: [a, this.plane, by],
       start: performance.now(),
       ms: reducedMotion() ? 1 : 1800 + angleBetween(a, b) * 900,
     };
@@ -212,7 +237,7 @@ class Engine {
     };
   }
   focus(at: LatLng) {
-    if (!this.film && !this.exporting) this.glide({ lat: at.lat, lng: at.lng, alt: 0.95, tilt: 0 });
+    if (!this.film && !this.exporting) this.glide({ lat: at.lat, lng: at.lng, alt: 0.5, tilt: 0 });
   }
 
   async play() {
@@ -278,24 +303,31 @@ class Engine {
     const f = frameAt(tl, time);
     const { stops } = tl;
     const moving = f.kind === "fly" || f.kind === "hook";
-    if (moving) scene.setPlane(stops[f.i - 1]!, stops[f.i]!, f.p);
+    if (moving) scene.setPlane(stops[f.i - 1]!, stops[f.i]!, f.p, stops[f.i]!.by);
     else scene.parkPlane(stops[f.i - 1] ?? null, stops[f.i]!, stops[f.i + 1] ?? null, turnAt(f));
     // The cold open keeps the rest of the route a secret.
     if (f.kind === "hook") scene.reveal(f.i, f.p, 0, f.i - 1);
     else scene.reveal(f.i, f.p, f.kind === "outro" ? stops.length : f.i + 1);
-    scene.act = { time, waving: f.kind !== "fly" };
-    // With a rider aboard, the cold open is all about the face.
-    if (f.kind === "hook" && this.show.studio.rider.on) {
-      const tall = top.height > top.width * 1.2;
+    const { rider } = this.show.studio;
+    scene.act = {
+      time,
+      mood: rider.reactions ? moodAt(tl, f) : f.kind === "fly" ? "smile" : "cheer",
+    };
+    if (f.kind === "hook") scene.act.mood = "cheer";
+    scene.wearHat(rider.on && rider.hats ? this.hatAt(tl, f) : null);
+    const tall = top.height > top.width * 1.2;
+    // With a rider aboard, the cold open and the mid-flight cuts are all about the face.
+    if (f.kind === "hook" && rider.on)
       scene.heroCamera(f.into / (f.into + f.left), tall ? 0.85 : 0.62);
-    } else scene.setCamera(f.camera);
+    else if (f.closeUp !== null) scene.heroCamera(f.closeUp, tall ? 0.95 : 0.8);
+    else scene.setCamera(f.camera);
     scene.render();
     g.clearRect(0, 0, top.width, top.height);
     const wide = f.kind === "outro";
     // Up close only the two ends of the leg are named; the finale names everything.
     const named = wide ? stops : stops.slice(Math.max(0, f.i - 1), f.i + 1);
     const numbered = new Map(named.map((s) => [s, stops.indexOf(s) + 1]));
-    if (f.kind !== "intro" && f.kind !== "hook")
+    if (f.kind !== "intro" && f.kind !== "hook" && f.closeUp === null)
       drawLabels(
         g,
         scene.ui,
@@ -307,7 +339,20 @@ class Engine {
         this.demo ? Infinity : captionBase(g, scene.ui, film) - (wide ? 130 : 70) * scene.ui,
         this.lift(),
       );
+    this.show.head = scene.headSpot();
     if (!this.demo) drawShow(g, scene.ui, tl, f, this.show, film);
+  }
+
+  /** The hat of the last country arrived in, once its stamp has landed. */
+  private hatAt(tl: Timeline, f: Frame) {
+    if (f.kind === "hook" || f.kind === "intro") return null;
+    const arrived = f.kind === "outro" || (f.kind === "stay" && f.into > stampAt(tl));
+    const s = tl.stops[arrived ? f.i : f.i - 1];
+    const code = s && countryCodeOf(s.country);
+    const flag = flagOf(code);
+    if (!s || !code || !flag) return null;
+    const lat = Math.abs(s.lat);
+    return { code, flag, shape: lat > 46 ? "beanie" : lat < 28 ? "sunhat" : "cap" } as const;
   }
 
   /** Takes over the canvases at an exact size, and always gives them back. */
@@ -372,11 +417,12 @@ class Engine {
       const wide = format.width > format.height;
       const { rider } = this.show.studio;
       if (rider.on && stops.length > 1) {
-        const legs = stops.slice(1).map((s, i) => angleBetween(stops[i]!, s));
-        const long = legs.indexOf(Math.max(...legs));
-        scene.setPlane(stops[long]!, stops[long + 1]!, 0.5);
-        scene.reveal(long + 1, 0.5, 0, long);
-        scene.act = { time: 0.17, waving: true };
+        const long = longestLeg(stops);
+        if (long) {
+          scene.setPlane(long.from, long.to, 0.5, long.to.by);
+          scene.reveal(long.i, 0.5, 0, long.i - 1);
+        }
+        scene.act = { time: 0.17, mood: "cheer" };
         scene.heroCamera(0.3, wide ? 0.75 : 0.9);
       }
       scene.slide(wide ? 0.23 : 0);
@@ -418,8 +464,8 @@ class Engine {
       const raw = Math.min(1, Math.max(0, now - move.start) / move.ms);
       const e = raw < 0.5 ? 2 * raw * raw : 1 - (-2 * raw + 2) ** 2 / 2;
       if (move.route) {
-        const [a, b] = move.route;
-        scene.setPlane(a, b, e);
+        const [a, b, by] = move.route;
+        scene.setPlane(a, b, e, by);
         // Swing over from wherever the traveller was looking, then track the plane.
         const track = flightCamera(a, b, e);
         const join = Math.min(1, raw * 2.5);
@@ -439,10 +485,10 @@ class Engine {
       if (raw >= 1) {
         this.move = null;
         scene.controls.enabled = !this.demo;
-        if (move.route) scene.setPlane(...move.route, 1);
+        if (move.route) scene.setPlane(move.route[0], move.route[1], 1, move.route[2]);
       }
     } else scene.controls.update();
-    scene.act = { time: now / 1000, waving: !move };
+    scene.act = { time: now / 1000, mood: move ? "smile" : "cheer" };
     scene.render();
     g.clearRect(0, 0, top.width, top.height);
     const { stops } = this;
@@ -474,6 +520,7 @@ const TripGlobe = forwardRef<TripGlobeHandle, Props>(
       studio = DEFAULT_STUDIO,
       media = NO_MEDIA,
       song = null,
+      trips = 0,
     },
     ref,
   ) => {
@@ -511,8 +558,8 @@ const TripGlobe = forwardRef<TripGlobeHandle, Props>(
     }, [demo]);
 
     useEffect(() => {
-      engine.current?.setStyle(studio, media, song);
-    }, [studio, media, song]);
+      engine.current?.setStyle(studio, media, song, trips);
+    }, [studio, media, song, trips]);
     useEffect(() => {
       engine.current?.setTrip(title, stops, draft);
     }, [title, stops, draft]);

@@ -1,9 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { beatFrom, findBeat } from "@/lib/globe/sound";
-import { buildTimeline, cuesOf, flightData, frameAt } from "@/lib/globe/timeline";
+import { buildTimeline, cuesOf, flightData, frameAt, moodAt } from "@/lib/globe/timeline";
 import { countWorld, WORLD_TOTAL } from "@/lib/world-count";
 import { unwrap } from "@/lib/globe/rings";
-import { countries, locate, relocate, searchable, statesOf } from "@/lib/places";
+import { DEFAULT_STUDIO, cleanStudio } from "@/lib/studio";
+import { decodeTrip, encodeTrip } from "@/lib/share";
+import {
+  labelWith,
+  makeLabel,
+  prepareStops,
+  countries,
+  locate,
+  relocate,
+  searchable,
+  statesOf,
+} from "@/lib/places";
 import {
   distanceKm,
   formatDate,
@@ -198,5 +209,103 @@ describe("social film", () => {
   it("counts countries, not territories", () => {
     expect(WORLD_TOTAL).toBe(195);
     expect(countWorld(["NG", "NG", "DE", "GL"])).toBe(2);
+  });
+});
+
+describe("cities and transport", () => {
+  const row = (id: string, state: string, lat: number, lng: number, city?: string): Stop => ({
+    ...stop(id, lat, lng, "2026-01-01", "Nigeria"),
+    state,
+    label: makeLabel({ country: "Nigeria", code: "NG", state, city }),
+  });
+  const warri = row("w", "Delta", 5.517, 5.75, "Warri");
+  it("keeps the city and transport in the label and reads them back", () => {
+    expect(warri.label).toBe("Warri, Delta, NG");
+    const [, b] = prepareStops([
+      row("a", "Lagos", 6.5, 3.4),
+      { ...warri, label: labelWith(warri, "boat") },
+    ]);
+    expect(b).toMatchObject({ city: "Warri", state: "Delta", by: "boat", lat: 5.517 });
+    expect(labelWith(b!, "train")).toBe("Warri, Delta, NG #train");
+  });
+  it("drives short hops and flies long ones unless told otherwise", () => {
+    const abuja = row("abj", "Federal Capital Territory", 9.06, 7.49, "Abuja");
+    const kaduna = row("kd", "Kaduna", 10.526, 7.439, "Kaduna");
+    const berlin = { ...stop("ber", 52.5, 13.4, "2026-01-02", "Germany"), label: "Germany" };
+    expect(prepareStops([abuja, kaduna, berlin]).map((s) => s.by)).toEqual([
+      undefined,
+      "car",
+      "plane",
+    ]);
+  });
+  it("still understands stops saved before cities existed", () => {
+    const old = {
+      ...stop("o", 6.5, 3.4, "2026-01-01", "Nigeria"),
+      state: "Lagos",
+      label: "Lagos, NG",
+    };
+    expect(prepareStops([old])[0]!.city).toBeUndefined();
+  });
+});
+
+describe("share links", () => {
+  const trip = {
+    name: "Été à São Paulo 🌍",
+    stops: [
+      stop("a", 9.057, 7.491, "2026-01-01", "Nigeria"),
+      stop("b", 52.52, 13.41, "2026-02-01", "Germany"),
+    ],
+    studio: { ...DEFAULT_STUDIO, hook: "2026 in a nutshell", mood: "night" as const },
+  };
+  it("carries a whole trip", async () => {
+    const back = await decodeTrip(await encodeTrip(trip));
+    expect(back.name).toBe(trip.name);
+    expect(back.studio).toMatchObject({ hook: "2026 in a nutshell", mood: "night" });
+    expect(back.stops.map((s) => [s.country, s.lat, s.date])).toEqual([
+      ["Nigeria", 9.057, "2026-01-01"],
+      ["Germany", 52.52, "2026-02-01"],
+    ]);
+  });
+  it("rejects damaged links and ignores nonsense settings", async () => {
+    const code = await encodeTrip(trip);
+    await expect(decodeTrip(code.slice(0, 40))).rejects.toThrow();
+    await expect(decodeTrip("")).rejects.toThrow();
+    const odd = cleanStudio({
+      mood: "lava",
+      accent: "red;}",
+      musicStart: -4,
+      rider: { hair: 7 },
+      x: 1,
+    });
+    expect(odd).toEqual(DEFAULT_STUDIO);
+  });
+});
+
+describe("year recap", () => {
+  const a = [
+    stop("a", 9, 7.4, "2026-01-01", "Nigeria"),
+    stop("b", 52.5, 13.4, "2026-01-05", "Germany"),
+  ];
+  const b = [
+    { ...stop("c", 9, 7.4, "2026-06-01", "Nigeria"), cut: true },
+    stop("d", 45.5, -73.6, "2026-06-03", "Canada"),
+  ];
+  const all = [...a, ...b];
+  it("doesn't invent a flight between separate trips", () => {
+    const both = tripStats(a).km + tripStats(b).km;
+    expect(tripStats(all).km).toBeCloseTo(both);
+    const tl = buildTimeline(all);
+    expect(tl.segments.filter((s) => s.kind === "fly").map((s) => s.i)).toEqual([1, 3]);
+    expect(frameAt(tl, tl.duration).km).toBeCloseTo(both);
+  });
+  it("gives the rider feelings that fit", () => {
+    const tl = buildTimeline(all, { closeUps: true });
+    const during = (i: number) => {
+      const seg = tl.segments.find((s) => s.kind === "fly" && s.i === i)!;
+      return (part: number) => moodAt(tl, frameAt(tl, seg.start + seg.dur * part));
+    };
+    expect(during(1)(0.1)).toBe("wow");
+    expect(during(1)(0.5)).toBe("cold");
+    expect(during(3)(0.5)).toBe("doze");
   });
 });
