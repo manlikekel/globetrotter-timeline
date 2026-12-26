@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { buildTimeline, frameAt } from "@/lib/globe/timeline";
+import { beatFrom, findBeat } from "@/lib/globe/sound";
+import { buildTimeline, cuesOf, flightData, frameAt } from "@/lib/globe/timeline";
+import { countWorld, WORLD_TOTAL } from "@/lib/world-count";
 import { unwrap } from "@/lib/globe/rings";
 import { countries, locate, relocate, searchable, statesOf } from "@/lib/places";
 import {
@@ -136,5 +138,65 @@ describe("film timeline", () => {
       stop(String(i), (i % 9) * 10 - 40, i * 4 - 170),
     );
     expect(buildTimeline(many).duration).toBeLessThanOrEqual(151);
+  });
+});
+
+describe("social film", () => {
+  const stops = [
+    stop("a", 9, 7.4, "2026-01-01", "Nigeria"),
+    stop("b", 52.5, 13.4, "2026-01-02", "Germany"),
+    stop("c", 48.1, 11.6, "2026-01-03", "Germany"),
+    stop("d", 35.7, 139.7, "2026-01-04", "Japan"),
+  ];
+  it("opens mid-flight on the longest leg, then starts at the beginning", () => {
+    const tl = buildTimeline(stops, { opening: "hook" });
+    expect(frameAt(tl, 0)).toMatchObject({ kind: "hook", i: 3 });
+    expect(frameAt(tl, tl.segments[1]!.start + 0.01)).toMatchObject({ kind: "stay", i: 0 });
+  });
+  it("falls back to a plain opening when there is no flight to show", () => {
+    expect(buildTimeline(stops.slice(0, 1), { opening: "hook" }).segments[0]!.kind).toBe("intro");
+  });
+  it("keeps quick cuts near 15 seconds, photos included", () => {
+    const tl = buildTimeline(stops, { opening: "hook", cut: "quick", media: [2, 4, 1, 3] });
+    expect(tl.duration).toBeLessThanOrEqual(15.5);
+    expect(tl.duration).toBeGreaterThan(9);
+  });
+  it("stamps each country once", () => {
+    const tl = buildTimeline(stops, { stamps: true });
+    expect(tl.nth).toEqual([1, 2, 0, 3]);
+    expect(cuesOf(tl).filter((c) => c.kind === "stamp")).toHaveLength(3);
+  });
+  it("lands on the beat", () => {
+    const beat = { period: 0.5, offset: 0.13 };
+    for (const cue of cuesOf(buildTimeline(stops, { beat })).filter((c) => c.kind === "land")) {
+      const off = (((cue.at - beat.offset) / beat.period) % 1) + 1e-9;
+      expect(Math.min(off, 1 - off)).toBeLessThan(1e-6);
+    }
+  });
+  it("finds the tempo and first beat of a click track", () => {
+    const rate = 8000;
+    const mono = new Float32Array(rate * 20);
+    for (let t = 0.21; t < 20; t += 60 / 124)
+      for (let i = 0; i < 400; i++)
+        mono[Math.round(t * rate) + i] = Math.sin(i * 0.06) * Math.exp(-i / 120);
+    const beat = findBeat(mono, rate)!;
+    expect(60 / beat.period).toBeCloseTo(124, 0);
+    // Still in step half a minute later
+    expect(Math.abs((60 / 124 - beat.period) * 62)).toBeLessThan(0.05);
+    expect(Math.abs(beat.offset - 0.21)).toBeLessThan(0.04);
+    expect(findBeat(new Float32Array(rate * 20), rate)).toBeNull();
+    const buffer = {} as AudioBuffer;
+    expect(beatFrom({ buffer, beat: { period: 0.5, offset: 0.2 } }, 10.1)!.offset).toBeCloseTo(0.1);
+  });
+  it("shows believable cockpit numbers", () => {
+    const [a, b] = [stops[0]!, stops[1]!];
+    expect(flightData(a, b, 0).feet).toBe(0);
+    expect(flightData(a, b, 0.5).feet).toBeGreaterThan(30000);
+    expect(flightData(a, b, 1)).toMatchObject({ feet: 0, knots: 135 });
+    expect(flightData(a, b, 0.5).heading).toBeLessThan(30);
+  });
+  it("counts countries, not territories", () => {
+    expect(WORLD_TOTAL).toBe(195);
+    expect(countWorld(["NG", "NG", "DE", "GL"])).toBe(2);
   });
 });

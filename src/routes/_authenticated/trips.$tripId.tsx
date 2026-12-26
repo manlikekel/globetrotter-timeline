@@ -15,13 +15,17 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppHeader } from "@/components/AppHeader";
-import { ExportDialog } from "@/components/ExportDialog";
+import { ExportDialog, ResultDialog } from "@/components/ExportDialog";
 import { PlacePicker } from "@/components/PlacePicker";
+import { StopMedia } from "@/components/StopMedia";
+import { StylePanel } from "@/components/StylePanel";
 import { Progress } from "@/components/ui/progress";
 import type { TripGlobeHandle } from "@/components/TripGlobe";
+import { useTripStudio } from "@/hooks/use-trip-studio";
 import { supabase } from "@/integrations/supabase/client";
 import type { VideoFormat } from "@/lib/globe/encode";
-import { buildTimeline } from "@/lib/globe/timeline";
+import { filmOf } from "@/lib/globe/film";
+import { flagUrl } from "@/lib/globe/flags";
 import { countries, locate, relocate, statesOf } from "@/lib/places";
 import {
   formatKm,
@@ -35,7 +39,11 @@ import {
 import { tripQuery } from "@/lib/trips-api";
 
 const TripGlobe = lazy(() => import("@/components/TripGlobe"));
-const countryOptions = countries.map((c) => ({ code: c.isoCode, name: c.name, flag: c.flag }));
+const countryOptions = countries.map((c) => ({
+  code: c.isoCode,
+  name: c.name,
+  flag: flagUrl(c.isoCode),
+}));
 
 export const Route = createFileRoute("/_authenticated/trips/$tripId")({
   head: () => ({
@@ -74,7 +82,7 @@ function TripMissing({ reset }: { reset: () => void }) {
   );
 }
 
-type Busy = null | { kind: "playing" } | { kind: "exporting"; done: number };
+type Busy = null | { kind: "playing" } | { kind: "cover" } | { kind: "exporting"; done: number };
 
 function TripPage() {
   const { tripId } = Route.useParams();
@@ -99,6 +107,14 @@ function Trip({ tripId }: { tripId: string }) {
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState<Busy>(null);
   const [choosing, setChoosing] = useState(false);
+  const [result, setResult] = useState<File | null>(null);
+  const [tab, setTab] = useState<"stops" | "style">("stops");
+  const kit = useTripStudio(tripId);
+  const { studio, media, song } = kit;
+  const seconds = useMemo(
+    () => filmOf(stops, studio, media, song).duration,
+    [stops, studio, media, song],
+  );
   const globe = useRef<TripGlobeHandle>(null);
   const cancel = useRef<AbortController | null>(null);
 
@@ -229,6 +245,24 @@ function Trip({ tripId }: { tripId: string }) {
     await globe.current?.play();
     setBusy(null);
   };
+  const fileName = (format: VideoFormat, ending: string) => {
+    const safe = trip.name.replace(/[\\/:*?"<>|]+/g, " ").trim() || "My trip";
+    return `${safe} - ${format.name.toLowerCase()}.${ending}`;
+  };
+  const exportCover = async (format: VideoFormat) => {
+    setChoosing(false);
+    if (!globe.current) return;
+    setBusy({ kind: "cover" });
+    try {
+      const blob = await globe.current.exportCover(format);
+      setResult(new File([blob], fileName(format, "jpg"), { type: blob.type }));
+    } catch (e) {
+      console.error(e);
+      toast.error("The picture couldn't be created. Please try again.");
+    } finally {
+      setBusy(null);
+    }
+  };
   const exportVideo = async (format: VideoFormat) => {
     setChoosing(false);
     if (!globe.current) return;
@@ -247,14 +281,11 @@ function Trip({ tripId }: { tripId: string }) {
         },
         job.signal,
       );
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      const safe = trip.name.replace(/[\\/:*?"<>|]+/g, " ").trim() || "My trip";
-      a.download = `${safe} - ${format.name.toLowerCase()}.${blob.type.includes("mp4") ? "mp4" : "webm"}`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 60_000);
-      toast.success("Video ready. Check your downloads.");
+      setResult(
+        new File([blob], fileName(format, blob.type.includes("mp4") ? "mp4" : "webm"), {
+          type: blob.type,
+        }),
+      );
     } catch (e) {
       if (!job.signal.aborted) {
         console.error(e);
@@ -278,7 +309,15 @@ function Trip({ tripId }: { tripId: string }) {
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <section className="globe-bg relative h-[48dvh] shrink-0 lg:order-2 lg:h-auto lg:flex-1">
           <Suspense fallback={null}>
-            <TripGlobe ref={globe} title={trip.name} stops={stops} draft={draft} />
+            <TripGlobe
+              ref={globe}
+              title={trip.name}
+              stops={stops}
+              draft={draft}
+              studio={studio}
+              media={media}
+              song={song}
+            />
           </Suspense>
           {busy?.kind === "exporting" && (
             <div className="glass absolute left-1/2 top-4 w-72 max-w-[90%] -translate-x-1/2 rounded-2xl px-4 py-3 text-sm">
@@ -298,7 +337,7 @@ function Trip({ tripId }: { tripId: string }) {
               </p>
             </div>
           )}
-          {stops.length > 1 && busy?.kind !== "exporting" && (
+          {stops.length > 1 && busy?.kind !== "exporting" && busy?.kind !== "cover" && (
             <div className="absolute bottom-4 left-1/2 flex -translate-x-1/2 gap-2 whitespace-nowrap">
               {busy ? (
                 <button
@@ -316,7 +355,7 @@ function Trip({ tripId }: { tripId: string }) {
                     className="btn-primary flex items-center gap-2"
                     onClick={() => setChoosing(true)}
                   >
-                    <Download className="h-4 w-4" /> Export video
+                    <Download className="h-4 w-4" /> Export
                   </button>
                 </>
               )}
@@ -340,123 +379,148 @@ function Trip({ tripId }: { tripId: string }) {
                 {stats.countries === 1 ? "country" : "countries"} · {formatKm(stats.km)}
               </p>
             )}
-            <form onSubmit={add} className="mt-4 space-y-2 rounded-2xl border bg-card p-3">
-              <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                {stops.length ? "Next stop" : "Starting point"}
-              </div>
-              <PlacePicker
-                label="Country"
-                placeholder="Choose a country"
-                options={countryOptions}
-                value={cc}
-                clearLabel="Clear country"
-                onChange={(v) => {
-                  setCc(v);
-                  setSc("");
-                }}
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <PlacePicker
-                  label="State"
-                  placeholder={cc && !states.length ? "No states" : "State (optional)"}
-                  options={stateOptions}
-                  value={sc}
-                  onChange={setSc}
-                  disabled={!states.length}
-                  clearLabel="Whole country"
-                />
-                <input
-                  type="date"
-                  className="field"
-                  value={date}
-                  min="1900-01-01"
-                  max="2199-12-31"
-                  onChange={(e) => setDate(e.target.value)}
-                  aria-label="Date"
-                />
-              </div>
-              <button
-                className="btn-primary flex w-full items-center justify-center gap-2"
-                disabled={!cc || !date || saving}
-              >
-                <Plus className="h-4 w-4" /> {stops.length ? "Add stop" : "Add first stop"}
-              </button>
-            </form>
-            {!inDateOrder(stops) && (
-              <button
-                className="btn-ghost mt-3 flex w-full items-center justify-center gap-2"
-                disabled={saving}
-                onClick={() => void reorder(sortByDate(stops))}
-              >
-                <CalendarArrowDown className="h-4 w-4" /> Sort stops by date
-              </button>
-            )}
-            <ol className="mt-5 space-y-2">
-              {stops.map((s, i) => (
-                <li
-                  key={s.id}
-                  className="flex items-center gap-2 rounded-xl border bg-card py-2 pl-3 pr-1"
+            <div role="tablist" aria-label="Trip editor" className="mt-4 flex gap-5 border-b">
+              {(["stops", "style"] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === t}
+                  onClick={() => setTab(t)}
+                  className={`-mb-px border-b-2 pb-2 text-sm font-semibold ${tab === t ? "border-primary" : "border-transparent text-muted-foreground"}`}
                 >
-                  <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-primary text-xs font-bold text-primary-foreground">
-                    {i + 1}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <button
-                      type="button"
-                      onClick={() => globe.current?.focus(s)}
-                      className="block max-w-full truncate text-left text-sm font-semibold hover:text-primary"
-                      title={s.state ? `${s.state}, ${s.country}` : s.country}
-                    >
-                      {s.state ? `${s.state}, ${s.country}` : s.country}
-                    </button>
+                  {t === "stops" ? "Stops" : "Video style"}
+                </button>
+              ))}
+            </div>
+            {tab === "style" && <StylePanel stops={stops} kit={kit} />}
+            {tab === "stops" && (
+              <>
+                <form onSubmit={add} className="mt-4 space-y-2 rounded-2xl border bg-card p-3">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    {stops.length ? "Next stop" : "Starting point"}
+                  </div>
+                  <PlacePicker
+                    label="Country"
+                    placeholder="Choose a country"
+                    options={countryOptions}
+                    value={cc}
+                    clearLabel="Clear country"
+                    onChange={(v) => {
+                      setCc(v);
+                      setSc("");
+                    }}
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <PlacePicker
+                      label="State"
+                      placeholder={cc && !states.length ? "No states" : "State (optional)"}
+                      options={stateOptions}
+                      value={sc}
+                      onChange={setSc}
+                      disabled={!states.length}
+                      clearLabel="Whole country"
+                    />
                     <input
                       type="date"
-                      defaultValue={s.date}
-                      key={s.date}
+                      className="field"
+                      value={date}
                       min="1900-01-01"
                       max="2199-12-31"
-                      onBlur={(e) => void updateDate(s, e.target)}
-                      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-                      className="date-inline"
-                      aria-label={`Date for ${s.label}`}
+                      onChange={(e) => setDate(e.target.value)}
+                      aria-label="Date"
                     />
                   </div>
-                  <div className="flex shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => shift(i, -1)}
-                      disabled={!i || saving}
-                      className="icon-btn !w-8 disabled:opacity-25"
-                      aria-label={`Move ${s.label} earlier`}
-                    >
-                      <ArrowUp className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => shift(i, 1)}
-                      disabled={i === stops.length - 1 || saving}
-                      className="icon-btn !w-8 disabled:opacity-25"
-                      aria-label={`Move ${s.label} later`}
-                    >
-                      <ArrowDown className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void remove(s)}
-                      disabled={saving}
-                      className="icon-btn !w-8"
-                      aria-label={`Delete ${s.label}`}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                </li>
-              ))}
-            </ol>
-            {!stops.length && (
-              <p className="mt-6 text-center text-sm text-muted-foreground">
-                Add where your journey began.
-              </p>
+                  <button
+                    className="btn-primary flex w-full items-center justify-center gap-2"
+                    disabled={!cc || !date || saving}
+                  >
+                    <Plus className="h-4 w-4" /> {stops.length ? "Add stop" : "Add first stop"}
+                  </button>
+                </form>
+                {!inDateOrder(stops) && (
+                  <button
+                    className="btn-ghost mt-3 flex w-full items-center justify-center gap-2"
+                    disabled={saving}
+                    onClick={() => void reorder(sortByDate(stops))}
+                  >
+                    <CalendarArrowDown className="h-4 w-4" /> Sort stops by date
+                  </button>
+                )}
+                <ol className="mt-5 space-y-2">
+                  {stops.map((s, i) => (
+                    <li key={s.id} className="rounded-xl border bg-card py-2 pl-3 pr-1">
+                      <div className="flex items-center gap-2">
+                        <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-primary text-xs font-bold text-primary-foreground">
+                          {i + 1}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <button
+                            type="button"
+                            onClick={() => globe.current?.focus(s)}
+                            className="block max-w-full truncate text-left text-sm font-semibold hover:text-primary"
+                            title={s.state ? `${s.state}, ${s.country}` : s.country}
+                          >
+                            {s.state ? `${s.state}, ${s.country}` : s.country}
+                          </button>
+                          <input
+                            type="date"
+                            defaultValue={s.date}
+                            key={s.date}
+                            min="1900-01-01"
+                            max="2199-12-31"
+                            onBlur={(e) => void updateDate(s, e.target)}
+                            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+                            className="date-inline"
+                            aria-label={`Date for ${s.label}`}
+                          />
+                        </div>
+                        <div className="flex shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => shift(i, -1)}
+                            disabled={!i || saving}
+                            className="icon-btn !w-8 disabled:opacity-25"
+                            aria-label={`Move ${s.label} earlier`}
+                          >
+                            <ArrowUp className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => shift(i, 1)}
+                            disabled={i === stops.length - 1 || saving}
+                            className="icon-btn !w-8 disabled:opacity-25"
+                            aria-label={`Move ${s.label} later`}
+                          >
+                            <ArrowDown className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void remove(s)}
+                            disabled={saving}
+                            className="icon-btn !w-8"
+                            aria-label={`Delete ${s.label}`}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </div>
+                      <StopMedia
+                        name={placeName(s)}
+                        items={media.filter((m) => m.stopId === s.id)}
+                        busy={kit.adding === s.id}
+                        onAdd={(files) => void kit.addMedia(s.id, files)}
+                        onRemove={kit.removeMedia}
+                      />
+                    </li>
+                  ))}
+                </ol>
+                {!stops.length && (
+                  <p className="mt-6 text-center text-sm text-muted-foreground">
+                    Add where your journey began.
+                  </p>
+                )}
+              </>
             )}
           </fieldset>
         </aside>
@@ -464,9 +528,11 @@ function Trip({ tripId }: { tripId: string }) {
       <ExportDialog
         open={choosing}
         onOpenChange={setChoosing}
-        seconds={buildTimeline(stops).duration}
-        onPick={(f) => void exportVideo(f)}
+        seconds={seconds}
+        onVideo={(f) => void exportVideo(f)}
+        onCover={(f) => void exportCover(f)}
       />
+      <ResultDialog file={result} onClose={() => setResult(null)} />
     </div>
   );
 }

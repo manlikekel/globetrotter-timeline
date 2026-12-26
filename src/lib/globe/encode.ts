@@ -1,6 +1,9 @@
 import {
+  AudioBufferSource as SoundSource,
   BufferTarget,
+  canEncodeAudio,
   CanvasSource,
+  getFirstEncodableAudioCodec,
   getFirstEncodableVideoCodec,
   Mp4OutputFormat,
   Output,
@@ -26,6 +29,7 @@ const BITRATE = 12_000_000;
 type Job = {
   canvas: HTMLCanvasElement;
   duration: number;
+  sound: AudioBuffer | null;
   /** Paints the film at `time` seconds onto the canvas. */
   draw: (time: number) => void;
   onProgress: (done: number) => void;
@@ -52,8 +56,14 @@ export async function encodeVideo(job: Job): Promise<Blob> {
   });
   const source = new CanvasSource(job.canvas, { codec, bitrate: BITRATE, keyFrameInterval: 2 });
   output.addVideoTrack(source, { frameRate: FPS });
+  const audio = job.sound ? await soundTrack(!!avc) : null;
+  if (audio) output.addAudioTrack(audio);
   try {
     await output.start();
+    if (audio && job.sound) {
+      await audio.add(job.sound);
+      audio.close();
+    }
     const frames = Math.ceil(job.duration * FPS);
     let breath = performance.now();
     for (let i = 0; i < frames; i++) {
@@ -76,7 +86,25 @@ export async function encodeVideo(job: Job): Promise<Blob> {
   return new Blob([target.buffer!], { type: avc ? "video/mp4" : "video/webm" });
 }
 
-async function recordLive({ canvas, duration, draw, onProgress, signal }: Job): Promise<Blob> {
+async function soundTrack(mp4: boolean) {
+  const options = { numberOfChannels: 2, sampleRate: 48000 };
+  if (mp4 && !(await canEncodeAudio("aac", options))) {
+    // Some browsers can't make AAC, the only sound iPhones and WhatsApp reliably play in an MP4.
+    const { registerAacEncoder } = await import("@mediabunny/aac-encoder");
+    registerAacEncoder();
+  }
+  const codec = await getFirstEncodableAudioCodec(mp4 ? ["aac", "opus"] : ["opus"], options);
+  return codec ? new SoundSource({ codec, bitrate: 192_000 }) : null;
+}
+
+async function recordLive({
+  canvas,
+  duration,
+  sound,
+  draw,
+  onProgress,
+  signal,
+}: Job): Promise<Blob> {
   if (typeof MediaRecorder === "undefined" || !canvas.captureStream)
     throw new Error("This browser can't create videos. Try the latest Chrome, Edge or Safari.");
   const type = ["video/mp4", "video/webm;codecs=vp9", "video/webm"].find((t) =>
@@ -84,6 +112,15 @@ async function recordLive({ canvas, duration, draw, onProgress, signal }: Job): 
   );
   draw(0);
   const stream = canvas.captureStream(FPS);
+  const ctx = sound ? new AudioContext({ sampleRate: 48000 }) : null;
+  const player = ctx?.createBufferSource();
+  if (ctx && player) {
+    const out = ctx.createMediaStreamDestination();
+    player.buffer = sound;
+    player.connect(out);
+    stream.addTrack(out.stream.getAudioTracks()[0]!);
+    await ctx.resume();
+  }
   const rec = new MediaRecorder(stream, {
     videoBitsPerSecond: BITRATE,
     ...(type ? { mimeType: type } : {}),
@@ -95,6 +132,7 @@ async function recordLive({ canvas, duration, draw, onProgress, signal }: Job): 
     rec.onerror = () => reject(new Error("Recording failed. Please try again."));
   });
   rec.start(1000);
+  player?.start();
   try {
     await new Promise<void>((resolve, reject) => {
       const start = performance.now();
@@ -110,7 +148,10 @@ async function recordLive({ canvas, duration, draw, onProgress, signal }: Job): 
     });
   } finally {
     if (rec.state !== "inactive") rec.stop();
-    await stopped.finally(() => stream.getTracks().forEach((t) => t.stop()));
+    await stopped.finally(() => {
+      stream.getTracks().forEach((t) => t.stop());
+      void ctx?.close();
+    });
   }
   return new Blob(chunks, { type: rec.mimeType || "video/webm" });
 }

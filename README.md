@@ -15,6 +15,9 @@ And at he end i can make it a video and export
 - `src/lib/places.ts`: countries and states, with corrected coordinates in `state-coords.json`.
 - `src/lib/globe/timeline.ts`: the film as a pure function of time, shared by replay and export.
 - `src/lib/globe/scene.ts`: the three.js globe. Map images live in `public/globe`.
+- `src/lib/globe/show.ts`: hook, boarding pass, stamps, polaroids, cockpit display, finale and covers.
+- `src/lib/globe/sound.ts`: flight sounds, music and beat detection.
+- `src/lib/studio.ts`, `src/lib/media.ts`: style choices, photos and songs, kept on the device only.
 - `src/lib/globe/encode.ts`: frame-by-frame Full HD MP4 export in the browser.
 
 This project was built with [Lovable](https://lovable.dev).

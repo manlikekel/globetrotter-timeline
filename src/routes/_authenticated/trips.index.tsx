@@ -4,6 +4,7 @@ import { useState } from "react";
 import { MapPin, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { dropTrip } from "@/lib/media";
 import { tripsQuery } from "@/lib/trips-api";
 import { AppHeader } from "@/components/AppHeader";
 
@@ -52,6 +53,8 @@ function TripsPage() {
       toast.error(error.message);
       return;
     }
+    // Photos and songs for this trip live on the device; clear them too.
+    void dropTrip(id).catch(() => {});
     qc.invalidateQueries({ queryKey: ["trips"] });
   };
   return (

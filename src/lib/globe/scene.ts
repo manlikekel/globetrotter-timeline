@@ -4,7 +4,8 @@ import { Line2 } from "three/addons/lines/Line2.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { angleBetween, lerpGreatCircle, type LatLng } from "@/lib/trip";
-import { createPlane } from "./plane";
+import { DEFAULT_STUDIO, type Mood } from "@/lib/studio";
+import { createPlane, planeGeometry, type Paint } from "./plane";
 import {
   airFragment,
   airVertex,
@@ -17,7 +18,61 @@ import type { Camera } from "./timeline";
 import { unwrap } from "./rings";
 
 const R = 100;
-const AMBER = "#ffb84d";
+/** Colours that go with each map mood. */
+const LOOKS: Record<
+  Mood,
+  {
+    id: number;
+    sky: string;
+    air: [number, number, number];
+    border: string;
+    borderOpacity: number;
+    route: string;
+    glow: string;
+    stars: boolean;
+  }
+> = {
+  day: {
+    id: 0,
+    sky: "#050b18",
+    air: [0.3, 0.58, 1],
+    border: "#ffffff",
+    borderOpacity: 0.42,
+    route: "#ffb84d",
+    glow: "#ff9a3d",
+    stars: true,
+  },
+  night: {
+    id: 1,
+    sky: "#02040c",
+    air: [0.1, 0.26, 0.7],
+    border: "#9db8ff",
+    borderOpacity: 0.26,
+    route: "#7fe3ff",
+    glow: "#2aa8ff",
+    stars: true,
+  },
+  vintage: {
+    id: 2,
+    sky: "#1d120a",
+    air: [0.5, 0.3, 0.12],
+    border: "#3a2210",
+    borderOpacity: 0.7,
+    route: "#b3261a",
+    glow: "#7a1710",
+    stars: false,
+  },
+  neon: {
+    id: 3,
+    sky: "#07020f",
+    air: [0.85, 0.08, 0.75],
+    border: "#22e6ff",
+    borderOpacity: 0.75,
+    route: "#fff04a",
+    glow: "#ffb800",
+    stars: true,
+  },
+};
 const UP = new THREE.Vector3(0, 1, 0);
 
 export function toWorld({ lat, lng }: LatLng, radius = R, out = new THREE.Vector3()) {
@@ -54,7 +109,13 @@ export class GlobeScene {
   private scene = new THREE.Scene();
   private light = new THREE.DirectionalLight("#ffffff", 3.4);
   private globe: THREE.ShaderMaterial;
-  private plane = createPlane();
+  private plane = createPlane(DEFAULT_STUDIO);
+  private paint = "";
+  private look = LOOKS.day;
+  private air: THREE.ShaderMaterial;
+  private sky = stars();
+  private borderLines: THREE.LineSegments | null = null;
+  private night: Promise<void> | null = null;
   private shadow: THREE.Mesh;
   private dots: THREE.Group[] = [];
   private legs: Leg[] = [];
@@ -88,24 +149,23 @@ export class GlobeScene {
         map: { value: blank },
         surface: { value: none },
         visited: { value: none },
+        night: { value: none },
+        mood: { value: 0 },
         light: { value: new THREE.Vector3(0, 0, 1) },
       },
     });
     this.scene.add(new THREE.Mesh(new THREE.SphereGeometry(R, 512, 256), this.globe));
-    this.scene.add(
-      new THREE.Mesh(
-        new THREE.SphereGeometry(R * 1.26, 96, 64),
-        new THREE.ShaderMaterial({
-          vertexShader: airVertex,
-          fragmentShader: airFragment,
-          side: THREE.BackSide,
-          blending: THREE.AdditiveBlending,
-          transparent: true,
-          depthWrite: false,
-        }),
-      ),
-    );
-    this.scene.add(stars());
+    this.air = new THREE.ShaderMaterial({
+      vertexShader: airVertex,
+      fragmentShader: airFragment,
+      uniforms: { tint: { value: new THREE.Vector3(...LOOKS.day.air) } },
+      side: THREE.BackSide,
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      depthWrite: false,
+    });
+    this.scene.add(new THREE.Mesh(new THREE.SphereGeometry(R * 1.26, 96, 64), this.air));
+    this.scene.add(this.sky);
     this.scene.add(
       new THREE.HemisphereLight("#dcebff", "#6b7f99", 1.5),
       this.light,
@@ -140,6 +200,49 @@ export class GlobeScene {
     this.ready = this.load();
     // Callers that care await `ready`; everyone else still gets a usable globe.
     this.ready.catch(() => {});
+  }
+
+  /** Repaints or swaps the aircraft. */
+  setAircraft(paint: Paint) {
+    const key = `${paint.plane} ${paint.body} ${paint.accent}`;
+    if (key === this.paint) return;
+    this.paint = key;
+    this.plane.geometry.dispose();
+    this.plane.geometry = planeGeometry(paint);
+  }
+
+  /** Changes the look of the whole globe; resolves once any extra map has arrived. */
+  async setMood(mood: Mood) {
+    const look = LOOKS[mood];
+    if (look !== this.look) {
+      this.look = look;
+      this.globe.uniforms["mood"]!.value = look.id;
+      this.air.uniforms["tint"]!.value.set(...look.air);
+      this.renderer.setClearColor(look.sky);
+      this.sky.visible = look.stars;
+      const tint = (lines: THREE.LineSegments | null, colour: string, opacity: number) => {
+        if (!lines) return;
+        const u = (lines.material as THREE.ShaderMaterial).uniforms;
+        u["colour"]!.value.set(colour);
+        u["opacity"]!.value = opacity;
+      };
+      tint(this.borderLines, look.border, look.borderOpacity);
+      tint(this.visitedLines, look.route, 0.95);
+      for (const leg of [...this.legs, ...(this.draft ? [this.draft] : [])]) {
+        leg.line.material.color.set(look.route);
+        leg.glow.material.color.set(look.glow);
+      }
+    }
+    if (mood !== "night") return;
+    this.night ??= new THREE.TextureLoader().loadAsync("/globe/night-4k.webp").then((t) => {
+      if (this.disposed) return t.dispose();
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.wrapS = THREE.RepeatWrapping;
+      t.anisotropy = 8;
+      this.globe.uniforms["night"]!.value = t;
+    });
+    this.night.catch(() => (this.night = null));
+    await this.night;
   }
 
   private async load() {
@@ -191,9 +294,9 @@ export class GlobeScene {
         return [x * b.scale[0] + b.translate[0], y * b.scale[1] + b.translate[1]];
       });
     });
-    const all = this.arcLines(this.lonLat.keys(), "#ffffff", 0.42);
-    all.renderOrder = 1;
-    this.scene.add(all);
+    this.borderLines = this.arcLines(this.lonLat.keys(), this.look.border, this.look.borderOpacity);
+    this.borderLines.renderOrder = 1;
+    this.scene.add(this.borderLines);
     const codes = this.visitedCodes;
     this.visitedCodes = "";
     this.setVisited(codes ? codes.split(",") : []);
@@ -277,7 +380,7 @@ export class GlobeScene {
     t.anisotropy = 8;
     (this.globe.uniforms["visited"]!.value as THREE.Texture).dispose();
     this.globe.uniforms["visited"]!.value = t;
-    this.visitedLines = this.arcLines(ids, AMBER, 0.95);
+    this.visitedLines = this.arcLines(ids, this.look.route, 0.95);
     this.visitedLines.renderOrder = 2;
     this.scene.add(this.visitedLines);
   }
@@ -311,8 +414,8 @@ export class GlobeScene {
       b,
       angle,
       steps,
-      glow: make(9, style === "draft" ? 0 : 0.2, "#ff9a3d"),
-      line: make(2.6, style === "draft" ? 0.85 : 1, AMBER),
+      glow: make(9, style === "draft" ? 0 : 0.2, this.look.glow),
+      line: make(2.6, style === "draft" ? 0.85 : 1, this.look.route),
     };
   }
   private dropLeg(leg: Leg) {
@@ -362,10 +465,11 @@ export class GlobeScene {
     return group;
   }
 
-  /** Shows the first `legs` legs, the last of them only up to fraction `p`, and `dots` stops. */
-  reveal(legs: number, p: number, dots: number) {
+  /** Shows the first `legs` legs, the last of them only up to fraction `p`, and `dots` stops.
+   * Legs before `from` stay hidden. */
+  reveal(legs: number, p: number, dots: number, from = 0) {
     this.legs.forEach((leg, i) => {
-      const part = i < legs - 1 ? 1 : i === legs - 1 ? p : 0;
+      const part = i < from ? 0 : i < legs - 1 ? 1 : i === legs - 1 ? p : 0;
       leg.line.visible = leg.glow.visible = part > 0;
       leg.line.geometry.instanceCount = Math.max(1, Math.round(part * leg.steps));
     });
@@ -465,6 +569,13 @@ export class GlobeScene {
     v.project(this.camera);
     const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
     return { x: ((v.x + 1) / 2) * size.x, y: ((1 - v.y) / 2) * size.y };
+  }
+
+  /** Slides the globe sideways by a fraction of the picture, to leave room for text. */
+  slide(part: number) {
+    const { width, height } = this.renderer.domElement;
+    if (part) this.camera.setViewOffset(width, height, -part * width, 0, width, height);
+    else this.camera.clearViewOffset();
   }
 
   resize(width: number, height: number, ui: number) {

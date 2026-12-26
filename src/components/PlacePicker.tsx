@@ -10,7 +10,11 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { searchable } from "@/lib/places";
 
-export type PlaceOption = { code: string; name: string; flag?: string };
+export type PlaceOption = {
+  code: string;
+  name: string; /** Address of the flag picture. */
+  flag?: string;
+};
 
 /** Dropdown with type-to-search. */
 export function PlacePicker({
@@ -49,7 +53,14 @@ export function PlacePicker({
           className="field flex items-center justify-between gap-2 text-left"
         >
           <span className={`truncate ${picked ? "" : "text-muted-foreground"}`}>
-            {picked ? `${picked.flag ? `${picked.flag} ` : ""}${picked.name}` : placeholder}
+            {picked?.flag && (
+              <img
+                src={picked.flag}
+                alt=""
+                className="mr-2 inline-block h-3.5 w-auto rounded-[2px] align-[-2px]"
+              />
+            )}
+            {picked?.name ?? placeholder}
           </span>
           <ChevronsUpDown className="h-4 w-4 shrink-0 opacity-50" />
         </button>
@@ -86,7 +97,16 @@ export function PlacePicker({
                 value={`${o.name} ${o.code}`}
                 onSelect={() => choose(o.code)}
               >
-                {o.flag && <span aria-hidden="true">{o.flag}</span>}
+                {o.flag && (
+                  <img
+                    src={o.flag}
+                    alt=""
+                    loading="lazy"
+                    width={20}
+                    height={15}
+                    className="rounded-[2px]"
+                  />
+                )}
                 <span className="flex-1 truncate">{o.name}</span>
                 {o.code === value && <Check className="h-4 w-4 text-primary" />}
               </CommandItem>
