@@ -4,8 +4,9 @@ import { Line2 } from "three/addons/lines/Line2.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { angleBetween, lerpGreatCircle, type LatLng } from "@/lib/trip";
-import { DEFAULT_STUDIO, type Mood } from "@/lib/studio";
-import { createPlane, planeGeometry, type Paint } from "./plane";
+import { DEFAULT_STUDIO, type Mood, type Rider } from "@/lib/studio";
+import { createPlane, planeGeometry, planeGirth, type Paint } from "./plane";
+import { RiderModel } from "./rider";
 import {
   airFragment,
   airVertex,
@@ -111,6 +112,12 @@ export class GlobeScene {
   private globe: THREE.ShaderMaterial;
   private plane = createPlane(DEFAULT_STUDIO);
   private paint = "";
+  private rider: RiderModel | null = null;
+  private riderLook = "";
+  /** Seconds, and whether the rider is waving: set before each render. */
+  act = { time: 0, waving: false };
+  /** How big the plane is on screen: 0 for its usual size, or a share of the picture. */
+  private closeUp = 0;
   private look = LOOKS.day;
   private air: THREE.ShaderMaterial;
   private sky = stars();
@@ -209,6 +216,38 @@ export class GlobeScene {
     this.paint = key;
     this.plane.geometry.dispose();
     this.plane.geometry = planeGeometry(paint);
+  }
+
+  setRider(look: Rider, paint: Paint) {
+    const key = JSON.stringify(look);
+    if (key !== this.riderLook) {
+      this.riderLook = key;
+      if (this.rider) {
+        this.plane.remove(this.rider.group);
+        this.rider.dispose();
+      }
+      this.rider = look.on ? new RiderModel(look) : null;
+      if (this.rider) this.plane.add(this.rider.group);
+    }
+    // Sit on top of whichever fuselage this is.
+    this.rider?.group.position.setY(planeGirth(paint.plane) - 0.058);
+  }
+
+  /** Films the plane from just ahead of its nose, with the world behind. `at` runs 0 to 1. */
+  heroCamera(at: number, share: number) {
+    const pos = this.plane.position;
+    const q = this.plane.quaternion;
+    const axis = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z).applyQuaternion(q);
+    this.closeUp = share;
+    this.camera.position
+      .copy(pos)
+      .addScaledVector(axis(0, 0, 1), 19)
+      .addScaledVector(axis(0, 1, 0), 17)
+      .addScaledVector(axis(1, 0, 0), 13 - at * 9);
+    this.camera.up.copy(axis(0, 1, 0));
+    this.camera.lookAt(pos.clone().addScaledVector(axis(0, 1, 0), 0.6));
+    this.camera.up.copy(UP);
+    this.camera.updateMatrixWorld();
   }
 
   /** Changes the look of the whole globe; resolves once any extra map has arrived. */
@@ -532,6 +571,7 @@ export class GlobeScene {
   }
 
   setCamera(c: Camera) {
+    this.closeUp = 0;
     // Narrow screens see less sideways, so stand further back.
     const back = c.alt * Math.min(1.75, Math.max(1, 1.15 / this.camera.aspect) ** 0.75);
     const lat = THREE.MathUtils.clamp(c.lat, -78, 78);
@@ -611,8 +651,16 @@ export class GlobeScene {
       d.scale.setScalar(unit(d.position) * 6);
     }
     if (this.plane.visible) {
-      const size = unit(this.plane.position) * 62;
+      const usual = this.rider ? 104 : 62;
+      const picture = Math.min(this.renderer.domElement.width, height) / this.ui;
+      const size = unit(this.plane.position) * (this.closeUp ? picture * this.closeUp : usual);
       this.plane.scale.setScalar(size);
+      this.plane.updateMatrixWorld();
+      this.rider?.pose(
+        this.act.time,
+        this.act.waving,
+        this.rider.group.worldToLocal(cam.position.clone()),
+      );
       const s = this.shadow;
       const facing = s.position
         .clone()
@@ -630,6 +678,7 @@ export class GlobeScene {
   dispose() {
     this.disposed = true;
     this.controls.dispose();
+    this.rider?.dispose();
     this.scene.traverse((o) => release(o as THREE.Mesh));
     for (const u of Object.values(this.globe.uniforms))
       if (u.value instanceof THREE.Texture) u.value.dispose();

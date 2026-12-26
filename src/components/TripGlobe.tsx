@@ -167,6 +167,7 @@ class Engine {
     this.media = media;
     this.song = song;
     this.scene.setAircraft(studio);
+    this.scene.setRider(studio.rider, studio);
     this.mood = this.scene.setMood(studio.mood);
     this.mood.catch(() => {});
   }
@@ -282,7 +283,12 @@ class Engine {
     // The cold open keeps the rest of the route a secret.
     if (f.kind === "hook") scene.reveal(f.i, f.p, 0, f.i - 1);
     else scene.reveal(f.i, f.p, f.kind === "outro" ? stops.length : f.i + 1);
-    scene.setCamera(f.camera);
+    scene.act = { time, waving: f.kind !== "fly" };
+    // With a rider aboard, the cold open is all about the face.
+    if (f.kind === "hook" && this.show.studio.rider.on) {
+      const tall = top.height > top.width * 1.2;
+      scene.heroCamera(f.into / (f.into + f.left), tall ? 0.85 : 0.62);
+    } else scene.setCamera(f.camera);
     scene.render();
     g.clearRect(0, 0, top.width, top.height);
     const wide = f.kind === "outro";
@@ -299,6 +305,7 @@ class Engine {
         1,
         (s) => numbered.get(s)!,
         this.demo ? Infinity : captionBase(g, scene.ui, film) - (wide ? 130 : 70) * scene.ui,
+        this.lift(),
       );
     if (!this.demo) drawShow(g, scene.ui, tl, f, this.show, film);
   }
@@ -362,10 +369,20 @@ class Engine {
       scene.reveal(Infinity, 1, Infinity);
       this.place(stops.at(-1)!);
       scene.setCamera({ ...overview(stops), tilt: 0 });
-      scene.slide(format.width > format.height ? 0.23 : 0);
+      const wide = format.width > format.height;
+      const { rider } = this.show.studio;
+      if (rider.on && stops.length > 1) {
+        const legs = stops.slice(1).map((s, i) => angleBetween(stops[i]!, s));
+        const long = legs.indexOf(Math.max(...legs));
+        scene.setPlane(stops[long]!, stops[long + 1]!, 0.5);
+        scene.reveal(long + 1, 0.5, 0, long);
+        scene.act = { time: 0.17, waving: true };
+        scene.heroCamera(0.3, wide ? 0.75 : 0.9);
+      }
+      scene.slide(wide ? 0.23 : 0);
       scene.render();
       g.clearRect(0, 0, top.width, top.height);
-      drawLabels(g, scene.ui, stops, (s) => scene.project(s), stops.length - 1);
+      if (!rider.on) drawLabels(g, scene.ui, stops, (s) => scene.project(s), stops.length - 1);
       drawCover(g, scene.ui, stops, this.show);
       paint();
       return new Promise<Blob>((resolve, reject) =>
@@ -425,10 +442,26 @@ class Engine {
         if (move.route) scene.setPlane(...move.route, 1);
       }
     } else scene.controls.update();
+    scene.act = { time: now / 1000, waving: !move };
     scene.render();
     g.clearRect(0, 0, top.width, top.height);
-    drawLabels(g, scene.ui, this.stops, (s) => scene.project(s), this.stops.length - 1);
+    const { stops } = this;
+    drawLabels(
+      g,
+      scene.ui,
+      stops,
+      (s) => scene.project(s),
+      stops.length - 1,
+      1,
+      undefined,
+      Infinity,
+      this.lift(),
+    );
   };
+  /** Name tags float higher when there is a head to clear. */
+  private lift() {
+    return this.show.studio.rider.on ? 104 : 74;
+  }
 }
 
 const TripGlobe = forwardRef<TripGlobeHandle, Props>(

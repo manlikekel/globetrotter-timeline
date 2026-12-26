@@ -1,11 +1,13 @@
 import { Music, Plane, X } from "lucide-react";
-import type { ReactNode } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import type { useTripStudio } from "@/hooks/use-trip-studio";
 import { suggestHook } from "@/lib/globe/show";
-import { MOODS, PLANES, type Opening } from "@/lib/studio";
+import { MOODS, PLANES, SKINS, type Opening, type Rider } from "@/lib/studio";
 import type { Stop } from "@/lib/trip";
+
+const RiderPreview = lazy(() => import("@/components/RiderPreview"));
 
 const OPENINGS: { id: Opening; name: string }[] = [
   { id: "hook", name: "Mid-flight" },
@@ -85,6 +87,50 @@ function Field({
     </label>
   );
 }
+const HAIR = { low: "Low cut", afro: "Afro", locs: "Locs", long: "Long", bald: "Bald" };
+const BEARD = { none: "None", moustache: "Moustache", goatee: "Goatee", full: "Full beard" };
+const EYES = { none: "None", glasses: "Glasses", shades: "Sunglasses", goggles: "Goggles, up" };
+const HATS = { none: "None", headset: "Pilot headset", cap: "Cap", helmet: "Helmet" };
+function Pick<T extends string>({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: Record<T, string>;
+  value: T;
+  onChange: (id: T) => void;
+}) {
+  return (
+    <label className="block text-xs text-muted-foreground">
+      {label}
+      <select
+        className="field mt-1 text-foreground"
+        value={value}
+        onChange={(e) => onChange(e.target.value as T)}
+      >
+        {(Object.entries(options) as [T, string][]).map(([id, name]) => (
+          <option key={id} value={id}>
+            {name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+/** Ready-made captions, dated from the trip itself. */
+function captionIdeas(stops: Stop[]) {
+  const year = stops
+    .map((s) => s.date.slice(0, 4))
+    .sort()
+    .at(-1);
+  return [
+    ...(year ? [`${year} in a nutshell`] : []),
+    "POV: you said yes to every trip",
+    "Catch me if you can",
+  ];
+}
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 export function StylePanel({
@@ -95,6 +141,8 @@ export function StylePanel({
   kit: ReturnType<typeof useTripStudio>;
 }) {
   const { studio, change, song } = kit;
+  const { rider } = studio;
+  const ride = (patch: Partial<Rider>) => change({ rider: { ...rider, ...patch } });
   return (
     <div className="mt-4 space-y-3">
       <Section title="Opening">
@@ -104,15 +152,25 @@ export function StylePanel({
           value={studio.opening}
           onChange={(opening) => change({ opening })}
         />
-        {studio.opening !== "title" && (
-          <Field
-            label={studio.opening === "hook" ? "Hook" : "Hook, used on cover pictures"}
-            maxLength={90}
-            placeholder={suggestHook(stops)}
-            value={studio.hook}
-            onChange={(e) => change({ hook: e.target.value })}
-          />
-        )}
+        <Field
+          label="Intro caption"
+          maxLength={90}
+          placeholder={suggestHook(stops)}
+          value={studio.hook}
+          onChange={(e) => change({ hook: e.target.value })}
+        />
+        <div className="flex flex-wrap gap-1.5">
+          {captionIdeas(stops).map((idea) => (
+            <button
+              key={idea}
+              type="button"
+              onClick={() => change({ hook: idea })}
+              className="rounded-full border px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground"
+            >
+              {idea}
+            </button>
+          ))}
+        </div>
         <Field
           label="Name on the boarding pass"
           maxLength={40}
@@ -127,6 +185,75 @@ export function StylePanel({
           value={studio.cut}
           onChange={(cut) => change({ cut })}
         />
+      </Section>
+
+      <Section title="You on the plane">
+        <Toggle
+          label="Ride the plane"
+          hint="A cartoon you, steering it like a motorbike"
+          on={rider.on}
+          onChange={(on) => ride({ on })}
+        />
+        {rider.on && (
+          <>
+            <Suspense fallback={<div className="aspect-[34/22] w-full rounded-xl bg-secondary" />}>
+              <RiderPreview studio={studio} />
+            </Suspense>
+            <div role="radiogroup" aria-label="Skin" className="flex gap-2">
+              {SKINS.map((c, i) => (
+                <button
+                  key={c}
+                  type="button"
+                  role="radio"
+                  aria-checked={c === rider.skin}
+                  aria-label={`Skin tone ${i + 1} of ${SKINS.length}`}
+                  onClick={() => ride({ skin: c })}
+                  className={`h-8 flex-1 rounded-md border-2 ${c === rider.skin ? "border-primary" : "border-transparent"}`}
+                  style={{ background: c }}
+                />
+              ))}
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <Pick
+                label="Hair"
+                value={rider.hair}
+                options={HAIR}
+                onChange={(hair) => ride({ hair })}
+              />
+              <Pick
+                label="Facial hair"
+                value={rider.beard}
+                options={BEARD}
+                onChange={(beard) => ride({ beard })}
+              />
+              <Pick
+                label="Eyewear"
+                value={rider.eyewear}
+                options={EYES}
+                onChange={(eyewear) => ride({ eyewear })}
+              />
+              <Pick
+                label="Headwear"
+                value={rider.headwear}
+                options={HATS}
+                onChange={(headwear) => ride({ headwear })}
+              />
+            </div>
+            <div className="flex gap-4 text-sm">
+              {(["jacket", "hairColour"] as const).map((part) => (
+                <label key={part} className="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="color"
+                    value={rider[part]}
+                    onChange={(e) => ride({ [part]: e.target.value })}
+                    className="h-8 w-10 cursor-pointer rounded bg-transparent"
+                  />
+                  {part === "jacket" ? "Jacket" : "Hair"}
+                </label>
+              ))}
+            </div>
+          </>
+        )}
       </Section>
 
       <Section title="Map">

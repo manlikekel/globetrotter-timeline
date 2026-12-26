@@ -78,10 +78,17 @@ export function drawShow(g: Ctx, ui: number, tl: Timeline, f: Frame, show: Show,
   const { studio } = show;
   if (f.kind === "hook" || (f.kind === "intro" && tl.opening === "hook"))
     drawHook(g, ui, stops, f, show);
-  else if (f.kind === "intro" && tl.opening === "ticket")
+  else if (f.kind === "intro" && tl.opening === "ticket") {
     drawTicket(g, ui, stops, show, { torn: f.into - tearAt(tl), into: f.into });
-  else if (f.kind === "intro")
-    drawTitle(g, ui, show.title, stops, smooth(f.into / 0.5) * smooth(f.left / 0.6));
+    if (studio.hook.trim()) drawHook(g, ui, stops, f, show);
+  } else if (f.kind === "intro")
+    drawTitle(
+      g,
+      ui,
+      studio.hook.trim() || show.title,
+      stops,
+      smooth(f.into / 0.5) * smooth(f.left / 0.6),
+    );
   else if (f.kind === "outro") drawFinale(g, ui, tl, f, show, film);
   else {
     drawCaptions(g, ui, stops, f, film);
@@ -114,7 +121,8 @@ function drawHook(g: Ctx, ui: number, stops: Stop[], f: Frame, show: Show) {
   const { lines, px } = wrap(g, text, bold, Math.min(w * 0.1, h * 0.13), w * 0.84, 4);
   const gap = px * 1.2;
   // Below the plane, but above where vertical apps put their buttons.
-  const top = h * (h > w ? 0.66 : 0.72) - ((lines.length - 1) * gap) / 2;
+  const top =
+    h * (f.kind === "intro" ? 0.17 : h > w ? 0.72 : 0.79) - ((lines.length - 1) * gap) / 2;
   // Readable from the very first frame, which is also what most apps use as the thumbnail.
   g.globalAlpha = smooth(f.left / 0.15);
   g.textAlign = "center";

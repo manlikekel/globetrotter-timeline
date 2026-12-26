@@ -91,7 +91,10 @@ export async function renderSound(tl: Timeline, mix: Mix): Promise<AudioBuffer |
   const master = ctx.createDynamicsCompressor();
   master.threshold.value = -10;
   master.ratio.value = 6;
-  master.connect(ctx.destination);
+  // A little headroom, so loud songs don't crackle.
+  const level = ctx.createGain();
+  level.gain.value = 0.85;
+  master.connect(level).connect(ctx.destination);
   const fade = ctx.createGain();
   fade.gain.setValueAtTime(1, Math.max(0, tl.duration - 1.4));
   fade.gain.linearRampToValueAtTime(0, tl.duration);

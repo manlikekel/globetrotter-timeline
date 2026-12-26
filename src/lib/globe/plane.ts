@@ -113,21 +113,25 @@ const SPECS: Record<PlaneId, Spec> = {
   },
 };
 
+/** Gives every corner of a shape one colour, ready for merging. */
+export const paint = (g: THREE.BufferGeometry, hex: string) => {
+  const flat = g.index ? g.toNonIndexed() : g;
+  const c = new THREE.Color(hex);
+  const n = flat.getAttribute("position").count;
+  const colours = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) c.toArray(colours, i * 3);
+  flat.setAttribute("color", new THREE.BufferAttribute(colours, 3));
+  flat.deleteAttribute("uv");
+  return flat;
+};
+
 export type Paint = { plane: PlaneId; body: string; accent: string };
 
 /** A jet with its nose along +Z and up along +Y, about 1 unit long. */
+export const planeGirth = (plane: PlaneId) => SPECS[plane].girth * SPECS[plane].scale;
+
 export function planeGeometry({ plane, body: white, accent: amber }: Paint) {
   const spec = SPECS[plane];
-  const paint = (g: THREE.BufferGeometry, hex: string) => {
-    const flat = g.index ? g.toNonIndexed() : g;
-    const c = new THREE.Color(hex);
-    const n = flat.getAttribute("position").count;
-    const colours = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) c.toArray(colours, i * 3);
-    flat.setAttribute("color", new THREE.BufferAttribute(colours, 3));
-    flat.deleteAttribute("uv");
-    return flat;
-  };
   /** Flat aerofoil from (x, z) corners, given thickness and laid in the XZ plane. */
   const panel = (pts: [number, number][], thick: number) => {
     const shape = new THREE.Shape(pts.map(([x, z]) => new THREE.Vector2(x, z)));
