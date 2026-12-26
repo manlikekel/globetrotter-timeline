@@ -1,0 +1,275 @@
+import { Music, Plane, X } from "lucide-react";
+import type { ReactNode } from "react";
+import { Slider } from "@/components/ui/slider";
+import { Switch } from "@/components/ui/switch";
+import type { useTripStudio } from "@/hooks/use-trip-studio";
+import { suggestHook } from "@/lib/globe/show";
+import { MOODS, PLANES, type Opening } from "@/lib/studio";
+import type { Stop } from "@/lib/trip";
+
+const OPENINGS: { id: Opening; name: string }[] = [
+  { id: "hook", name: "Mid-flight" },
+  { id: "ticket", name: "Boarding pass" },
+  { id: "title", name: "Title" },
+];
+const CUTS = [
+  { id: "full", name: "Full story" },
+  { id: "quick", name: "Quick, about 15 s" },
+] as const;
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="space-y-3 rounded-2xl border bg-card p-3">
+      <h2 className="text-sm font-semibold">{title}</h2>
+      {children}
+    </section>
+  );
+}
+function Choice<T extends string>({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: readonly { id: T; name: string }[];
+  value: T;
+  onChange: (id: T) => void;
+}) {
+  return (
+    <div role="radiogroup" aria-label={label} className="flex gap-1 rounded-lg bg-secondary p-1">
+      {options.map((o) => (
+        <button
+          key={o.id}
+          type="button"
+          role="radio"
+          aria-checked={o.id === value}
+          onClick={() => onChange(o.id)}
+          className={`flex-1 rounded-md px-2 py-2 text-sm ${o.id === value ? "bg-primary font-semibold text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}
+        >
+          {o.name}
+        </button>
+      ))}
+    </div>
+  );
+}
+function Toggle({
+  label,
+  hint,
+  on,
+  onChange,
+}: {
+  label: string;
+  hint?: string;
+  on: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  return (
+    <label className="flex cursor-pointer items-center justify-between gap-3 text-sm">
+      <span>
+        {label}
+        {hint && <span className="block text-xs text-muted-foreground">{hint}</span>}
+      </span>
+      <Switch checked={on} onCheckedChange={onChange} />
+    </label>
+  );
+}
+function Field({
+  label,
+  ...props
+}: { label: string } & React.InputHTMLAttributes<HTMLInputElement>) {
+  return (
+    <label className="block text-xs text-muted-foreground">
+      {label}
+      <input className="field mt-1 text-foreground" {...props} />
+    </label>
+  );
+}
+const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+export function StylePanel({
+  stops,
+  kit,
+}: {
+  stops: Stop[];
+  kit: ReturnType<typeof useTripStudio>;
+}) {
+  const { studio, change, song } = kit;
+  return (
+    <div className="mt-4 space-y-3">
+      <Section title="Opening">
+        <Choice
+          label="Opening"
+          options={OPENINGS}
+          value={studio.opening}
+          onChange={(opening) => change({ opening })}
+        />
+        {studio.opening !== "title" && (
+          <Field
+            label={studio.opening === "hook" ? "Hook" : "Hook, used on cover pictures"}
+            maxLength={90}
+            placeholder={suggestHook(stops)}
+            value={studio.hook}
+            onChange={(e) => change({ hook: e.target.value })}
+          />
+        )}
+        <Field
+          label="Name on the boarding pass"
+          maxLength={40}
+          placeholder="The traveller"
+          autoComplete="name"
+          value={studio.traveller}
+          onChange={(e) => change({ traveller: e.target.value })}
+        />
+        <Choice
+          label="Length"
+          options={CUTS}
+          value={studio.cut}
+          onChange={(cut) => change({ cut })}
+        />
+      </Section>
+
+      <Section title="Map">
+        <div role="radiogroup" aria-label="Map look" className="grid grid-cols-4 gap-2">
+          {MOODS.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              role="radio"
+              aria-checked={m.id === studio.mood}
+              onClick={() => change({ mood: m.id })}
+              className="text-xs"
+            >
+              <span
+                className={`mb-1 block h-12 rounded-lg border-2 ${m.id === studio.mood ? "border-primary" : "border-transparent"}`}
+                style={{ background: m.swatch }}
+              />
+              {m.name}
+            </button>
+          ))}
+        </div>
+      </Section>
+
+      <Section title="Plane">
+        <div role="radiogroup" aria-label="Plane" className="grid grid-cols-2 gap-1.5">
+          {PLANES.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              role="radio"
+              aria-checked={p.id === studio.plane}
+              onClick={() => change({ plane: p.id })}
+              className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm ${p.id === studio.plane ? "border-primary" : "text-muted-foreground"}`}
+            >
+              <Plane className="h-4 w-4" /> {p.name}
+            </button>
+          ))}
+        </div>
+        <div className="flex gap-4 text-sm">
+          {(["body", "accent"] as const).map((part) => (
+            <label key={part} className="flex cursor-pointer items-center gap-2">
+              <input
+                type="color"
+                value={studio[part]}
+                onChange={(e) => change({ [part]: e.target.value })}
+                className="h-8 w-10 cursor-pointer rounded bg-transparent"
+              />
+              {part === "body" ? "Body" : "Tail and stripe"}
+            </label>
+          ))}
+        </div>
+        <Toggle
+          label="Cockpit display"
+          hint="Speed, altitude and heading (for show)"
+          on={studio.hud}
+          onChange={(hud) => change({ hud })}
+        />
+        <Toggle
+          label="Passport stamps"
+          hint="One for each new country"
+          on={studio.stamps}
+          onChange={(stamps) => change({ stamps })}
+        />
+      </Section>
+
+      <Section title="Sound">
+        <Toggle
+          label="Flight sounds"
+          hint="Take-off, touchdown, cabin chime"
+          on={studio.effects}
+          onChange={(effects) => change({ effects })}
+        />
+        {song ? (
+          <>
+            <div className="flex items-center gap-2 text-sm">
+              <Music className="h-4 w-4 shrink-0 text-primary" />
+              <span className="min-w-0 flex-1 truncate">{song.name}</span>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Remove song"
+                onClick={kit.removeSong}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="text-xs text-muted-foreground">
+              <div className="mb-2 flex justify-between">
+                <span>Start the song at</span>
+                <span className="tabular-nums">{clock(studio.musicStart)}</span>
+              </div>
+              <Slider
+                aria-label="Start the song at"
+                min={0}
+                max={Math.max(1, Math.floor(song.buffer.duration - 5))}
+                step={1}
+                value={[studio.musicStart]}
+                onValueChange={([v = 0]) => change({ musicStart: v })}
+              />
+            </div>
+            {song.beat ? (
+              <Toggle
+                label="Land on the beat"
+                hint={`About ${Math.round(60 / song.beat.period)} beats a minute`}
+                on={studio.beat}
+                onChange={(beat) => change({ beat })}
+              />
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                No steady beat found, so landings keep their normal timing.
+              </p>
+            )}
+          </>
+        ) : (
+          <label className="btn-ghost flex cursor-pointer items-center justify-center gap-2 text-sm focus-within:ring-2">
+            <Music className="h-4 w-4" />
+            {kit.adding === "song" ? "Reading the song…" : "Add a song"}
+            <input
+              type="file"
+              accept="audio/*,.mp3,.m4a,.wav"
+              className="sr-only"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = "";
+                if (file) void kit.addSong(file);
+              }}
+            />
+          </label>
+        )}
+        <p className="text-xs text-muted-foreground">
+          Using a trending sound? Leave the song out and add it inside TikTok or Instagram.
+        </p>
+      </Section>
+
+      <Section title="Ending">
+        <Field
+          label="Question for the comments"
+          maxLength={60}
+          placeholder="Leave empty for none"
+          value={studio.ending}
+          onChange={(e) => change({ ending: e.target.value })}
+        />
+      </Section>
+    </div>
+  );
+}

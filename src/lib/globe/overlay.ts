@@ -1,12 +1,12 @@
 import { formatDate, formatKm, placeName, tripStats, type Stop } from "@/lib/trip";
 import type { Frame } from "./timeline";
 
-type Ctx = CanvasRenderingContext2D;
+export type Ctx = CanvasRenderingContext2D;
 type Point = { x: number; y: number };
-const SERIF = '"Instrument Serif", Georgia, serif';
-const SANS = "Manrope, system-ui, sans-serif";
-const CREAM = "#fff7e6";
-const AMBER = "#ffc163";
+export const SERIF = '"Instrument Serif", Georgia, serif';
+export const SANS = "Manrope, system-ui, sans-serif";
+export const CREAM = "#fff7e6";
+export const AMBER = "#ffc163";
 
 export const loadFonts = () =>
   Promise.all(
@@ -15,13 +15,13 @@ export const loadFonts = () =>
     ),
   ).catch(() => []);
 
-const smooth = (v: number) => {
+export const smooth = (v: number) => {
   const t = Math.min(1, Math.max(0, v));
   return t * t * (3 - 2 * t);
 };
 
 /** Largest size up to `size` at which the text fits, shortening it only as a last resort. */
-function fit(g: Ctx, text: string, font: (px: number) => string, size: number, max: number) {
+export function fit(g: Ctx, text: string, font: (px: number) => string, size: number, max: number) {
   g.font = font(size);
   const w = g.measureText(text).width;
   if (w <= max) return text;
@@ -40,6 +40,8 @@ export function drawLabels(
   first: number,
   alpha = 1,
   numberOf: (s: Stop) => number = (s) => stops.indexOf(s) + 1,
+  /** Tags stay above this line, clear of the captions. */
+  floor = Infinity,
 ) {
   type Box = { x: number; y: number; w: number; h: number };
   const taken: Box[] = [];
@@ -70,6 +72,8 @@ export function drawLabels(
     box.x = at.x - box.w / 2;
     const { width, height } = g.canvas;
     if (box.x + box.w < 0 || box.x > width || box.y + box.h < 0 || box.y > height) continue;
+    if (at.y > floor || at.x < 0 || at.x > width) continue;
+    box.x = Math.min(Math.max(box.x, 8 * ui), width - box.w - 8 * ui);
     if (
       taken.some(
         (t) => box.x < t.x + t.w && t.x < box.x + box.w && box.y < t.y + t.h && t.y < box.y + box.h,
@@ -108,82 +112,88 @@ export function drawLabels(
   g.globalAlpha = 1;
 }
 
-/** Titles and captions burned into the film. */
-export function drawCaptions(
-  g: Ctx,
-  ui: number,
-  title: string,
-  stops: Stop[],
-  f: Frame,
-  film: boolean,
-) {
+/** Bottom edge for captions, clear of app buttons (vertical film) or our own (live preview). */
+export function captionBase(g: Ctx, ui: number, film: boolean) {
+  const { width: w, height: h } = g.canvas;
+  return h - (film ? 36 : 20) * ui - (film && h > w * 1.2 ? h * 0.1 : 0) - (film ? 0 : 58 * ui);
+}
+export function dropShadow(g: Ctx, blur: number) {
+  g.shadowColor = blur ? "rgba(2,8,20,.85)" : "transparent";
+  g.shadowBlur = blur;
+}
+
+/** Place, date and distance along the bottom while flying and landing. */
+export function drawCaptions(g: Ctx, ui: number, stops: Stop[], f: Frame, film: boolean) {
   const { width: w, height: h } = g.canvas;
   const pad = (film ? 36 : 20) * ui;
-  // Vertical video apps cover the bottom of the frame with their own buttons.
-  const base = h - pad - (h > w ? h * 0.1 : 0) - (film ? 0 : 58 * ui);
+  const base = captionBase(g, ui, film);
   const serif = (px: number) => `400 ${px}px ${SERIF}`;
   const sans = (px: number) => `600 ${px}px ${SANS}`;
+  const s = stops[f.i]!;
+  const a = smooth(f.into / 0.35) * (f.kind === "stay" ? 1 : smooth(f.left / 0.25));
+  const shade = g.createLinearGradient(0, base - 130 * ui, 0, h);
+  shade.addColorStop(0, "rgba(4,10,22,0)");
+  shade.addColorStop(1, "rgba(4,10,22,.8)");
+  g.fillStyle = shade;
+  g.fillRect(0, base - 130 * ui, w, h);
   g.textBaseline = "alphabetic";
-  g.shadowColor = "rgba(2,8,20,.85)";
-  g.shadowBlur = 14 * ui;
-
-  if (f.kind === "intro" || f.kind === "outro") {
-    const stats = tripStats(stops);
-    const a =
-      f.kind === "intro"
-        ? smooth(f.into / 0.7) * smooth(f.left / 0.8)
-        : smooth((f.into - 1.4) / 0.8);
-    g.globalAlpha = a;
-    // The finale sits low so the finished route stays in view.
-    const y = f.kind === "intro" ? h / 2 : base - 34 * ui;
-    const shade = g.createLinearGradient(0, y - h * 0.25, 0, y + h * 0.25);
-    shade.addColorStop(0, "rgba(4,10,22,0)");
-    shade.addColorStop(0.5, "rgba(4,10,22,.62)");
-    shade.addColorStop(1, "rgba(4,10,22,0)");
-    g.fillStyle = shade;
-    g.fillRect(0, 0, w, h);
-    g.textAlign = "center";
-    g.fillStyle = CREAM;
-    g.fillText(fit(g, title, serif, (f.kind === "intro" ? 74 : 54) * ui, w - pad * 2), w / 2, y);
-    g.fillStyle = AMBER;
-    const line =
-      f.kind === "intro"
-        ? stats.dates
-        : `${stats.stops} stops  ·  ${stats.countries} ${stats.countries === 1 ? "country" : "countries"}  ·  ${formatKm(stats.km)}`;
-    g.fillText(fit(g, line, sans, 19 * ui, w - pad * 2), w / 2, y + 36 * ui);
-  } else {
-    const s = stops[f.i]!;
-    const a = smooth(f.into / 0.35) * (f.kind === "stay" ? 1 : smooth(f.left / 0.25));
-    const shade = g.createLinearGradient(0, base - 130 * ui, 0, h);
-    shade.addColorStop(0, "rgba(4,10,22,0)");
-    shade.addColorStop(1, "rgba(4,10,22,.8)");
-    g.fillStyle = shade;
-    g.fillRect(0, base - 130 * ui, w, h);
-    g.globalAlpha = a;
-    g.textAlign = "left";
-    const max = w - pad * 2 - (w > h ? 150 * ui : 0);
-    g.fillStyle = CREAM;
-    if (f.kind === "fly") {
-      const route = `${placeName(stops[f.i - 1]!)} → ${placeName(s)}`;
-      g.fillText(fit(g, route, serif, 36 * ui, max), pad, base - 26 * ui);
-    } else g.fillText(fit(g, placeName(s), serif, 52 * ui, max), pad, base - 28 * ui);
-    g.fillStyle = AMBER;
-    const under = [s.state && f.kind === "stay" ? s.country : "", formatDate(s.date)]
-      .filter(Boolean)
-      .join("  ·  ");
-    g.fillText(fit(g, under, sans, 16 * ui, max), pad, base);
-    g.globalAlpha = 1;
-    if (w > h) {
-      g.textAlign = "right";
-      g.fillStyle = CREAM;
-      g.font = sans(20 * ui);
-      g.fillText(formatKm(f.km), w - pad, base - 24 * ui);
-      g.fillStyle = "rgba(255,247,230,.7)";
-      g.font = sans(13 * ui);
-      g.fillText(`Stop ${f.i + 1} of ${stops.length}`, w - pad, base);
-    }
-  }
+  dropShadow(g, 14 * ui);
+  g.globalAlpha = a;
+  g.textAlign = "left";
+  const wide = w > h;
+  const max = w - pad * 2 - (wide ? 150 * ui : 0);
+  g.fillStyle = CREAM;
+  if (f.kind === "fly") {
+    const route = `${placeName(stops[f.i - 1]!)} → ${placeName(s)}`;
+    g.fillText(fit(g, route, serif, 36 * ui, max), pad, base - 26 * ui);
+  } else g.fillText(fit(g, placeName(s), serif, 52 * ui, max), pad, base - 28 * ui);
+  g.fillStyle = AMBER;
+  const under = [
+    s.state && f.kind === "stay" ? s.country : "",
+    formatDate(s.date),
+    wide ? "" : formatKm(f.km),
+  ];
+  g.fillText(fit(g, under.filter(Boolean).join("  ·  "), sans, 16 * ui, max), pad, base);
   g.globalAlpha = 1;
-  g.shadowBlur = 0;
-  g.shadowColor = "transparent";
+  if (wide) {
+    g.textAlign = "right";
+    g.fillStyle = CREAM;
+    g.font = sans(20 * ui);
+    g.fillText(formatKm(f.km), w - pad, base - 24 * ui);
+    g.fillStyle = "rgba(255,247,230,.7)";
+    g.font = sans(13 * ui);
+    g.fillText(`Stop ${f.i + 1} of ${stops.length}`, w - pad, base);
+  }
+  dropShadow(g, 0);
+}
+
+/** The classic opening: trip name and dates. */
+export function drawTitle(g: Ctx, ui: number, title: string, stops: Stop[], alpha: number) {
+  const { width: w, height: h } = g.canvas;
+  const max = w - 72 * ui;
+  g.globalAlpha = alpha;
+  const shade = g.createLinearGradient(0, h * 0.25, 0, h * 0.75);
+  shade.addColorStop(0, "rgba(4,10,22,0)");
+  shade.addColorStop(0.5, "rgba(4,10,22,.62)");
+  shade.addColorStop(1, "rgba(4,10,22,0)");
+  g.fillStyle = shade;
+  g.fillRect(0, 0, w, h);
+  g.textAlign = "center";
+  g.textBaseline = "alphabetic";
+  dropShadow(g, 14 * ui);
+  g.fillStyle = CREAM;
+  g.fillText(
+    fit(g, title, (px) => `400 ${px}px ${SERIF}`, 74 * ui, max),
+    w / 2,
+    h / 2,
+  );
+  g.fillStyle = AMBER;
+  const dates = tripStats(stops).dates;
+  g.fillText(
+    fit(g, dates, (px) => `600 ${px}px ${SANS}`, 19 * ui, max),
+    w / 2,
+    h / 2 + 36 * ui,
+  );
+  dropShadow(g, 0);
+  g.globalAlpha = 1;
 }
