@@ -211,6 +211,77 @@ function play(
       );
       break;
     }
+    case "drive": {
+      const o = ctx.createOscillator();
+      o.type = "sawtooth";
+      // Up through the gears
+      for (let i = 0; i < 3; i++) {
+        const from = t + (dur * i) / 3;
+        o.frequency.setValueAtTime(62 + i * 10, from);
+        o.frequency.linearRampToValueAtTime(104 + i * 8, from + dur / 3 - 0.03);
+      }
+      const f = ctx.createBiquadFilter();
+      f.frequency.value = 420;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(0.22, t + 0.15);
+      g.gain.setValueAtTime(0.22, t + Math.max(0.16, dur - 0.3));
+      g.gain.linearRampToValueAtTime(0, t + dur);
+      o.connect(f).connect(g).connect(out);
+      o.start(t);
+      o.stop(t + dur + 0.02);
+      break;
+    }
+    case "rail":
+      for (let at = 0; at < dur - 0.2; at += 0.42)
+        for (const second of [0, 0.11]) {
+          tone(170, at + second, 0.06, 0.22, 90);
+        }
+      hiss(
+        "bandpass",
+        [
+          [0, 500],
+          [dur, 500],
+        ],
+        [
+          [0, 0],
+          [0.3, 0.09],
+          [Math.max(0.31, dur - 0.3), 0.09],
+          [dur, 0],
+        ],
+      );
+      break;
+    case "sail":
+      hiss(
+        "lowpass",
+        [
+          [0, 380],
+          [dur / 2, 950],
+          [dur, 380],
+        ],
+        [
+          [0, 0],
+          [dur * 0.25, 0.26],
+          [dur * 0.5, 0.1],
+          [dur * 0.75, 0.26],
+          [dur, 0],
+        ],
+      );
+      tone(74, 0, dur, 0.12);
+      break;
+    case "beep":
+      for (const at of [0, 0.16]) {
+        tone(415, at, 0.11, 0.18);
+        tone(523, at, 0.11, 0.18);
+      }
+      break;
+    case "bell":
+      for (const at of [0, 0.22, 0.44]) tone(1180, at, 0.4, 0.14);
+      break;
+    case "horn":
+      tone(146, 0, 0.8, 0.32);
+      tone(110, 0, 0.8, 0.32);
+      break;
     case "land":
       hiss(
         "bandpass",

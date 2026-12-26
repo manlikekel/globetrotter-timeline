@@ -1,5 +1,5 @@
 import { Check, ChevronsUpDown } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Command,
   CommandEmpty,
@@ -10,7 +10,10 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { searchable } from "@/lib/places";
 
+const MOST = 80;
 export type PlaceOption = {
+  /** Smaller text after the name, to tell namesakes apart. */
+  hint?: string;
   code: string;
   name: string; /** Address of the flag picture. */
   flag?: string;
@@ -36,10 +39,25 @@ export function PlacePicker({
   clearLabel?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  // Countries can have thousands of cities, so match here and only draw the best few.
+  const shown = useMemo(() => {
+    const q = searchable(search.trim());
+    if (!open) return [];
+    if (!q) return options.slice(0, MOST);
+    const ranked: PlaceOption[][] = [[], [], [], []];
+    for (const o of options) {
+      const name = searchable(o.name);
+      const at = name === q ? 0 : name.startsWith(q) ? 1 : name.includes(` ${q}`) ? 2 : 3;
+      if (at < 3 || name.includes(q)) ranked[at]!.push(o);
+    }
+    return ranked.flat().slice(0, MOST);
+  }, [options, search, open]);
   const picked = options.find((o) => o.code === value);
   const choose = (code: string) => {
     onChange(code);
     setOpen(false);
+    setSearch("");
   };
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -66,23 +84,15 @@ export function PlacePicker({
         </button>
       </PopoverTrigger>
       <PopoverContent className="w-[var(--radix-popover-trigger-width)] min-w-64 p-0" align="start">
-        <Command
-          filter={(row, search) => {
-            const name = searchable(row);
-            const q = searchable(search.trim());
-            return name.startsWith(q)
-              ? 1
-              : name.includes(` ${q}`)
-                ? 0.7
-                : name.includes(q)
-                  ? 0.4
-                  : 0;
-          }}
-        >
-          <CommandInput placeholder={`Search ${label.toLowerCase()}`} />
+        <Command shouldFilter={false}>
+          <CommandInput
+            placeholder={`Search ${label.toLowerCase()}`}
+            value={search}
+            onValueChange={setSearch}
+          />
           <CommandList>
             <CommandEmpty>No match</CommandEmpty>
-            {clearLabel && value && (
+            {clearLabel && value && !search && (
               <CommandItem
                 value={clearLabel}
                 onSelect={() => choose("")}
@@ -91,12 +101,8 @@ export function PlacePicker({
                 {clearLabel}
               </CommandItem>
             )}
-            {options.map((o) => (
-              <CommandItem
-                key={o.code}
-                value={`${o.name} ${o.code}`}
-                onSelect={() => choose(o.code)}
-              >
+            {shown.map((o) => (
+              <CommandItem key={o.code} value={o.code} onSelect={() => choose(o.code)}>
                 {o.flag && (
                   <img
                     src={o.flag}
@@ -107,7 +113,10 @@ export function PlacePicker({
                     className="rounded-[2px]"
                   />
                 )}
-                <span className="flex-1 truncate">{o.name}</span>
+                <span className="flex-1 truncate">
+                  {o.name}
+                  {o.hint && <span className="ml-1.5 text-xs text-muted-foreground">{o.hint}</span>}
+                </span>
                 {o.code === value && <Check className="h-4 w-4 text-primary" />}
               </CommandItem>
             ))}

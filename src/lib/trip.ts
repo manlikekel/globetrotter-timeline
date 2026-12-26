@@ -7,7 +7,14 @@ export type Stop = {
   lng: number;
   date: string;
   position: number;
+  /** Read out of `label` by prepareStops(). */
+  city?: string;
+  /** How the traveller got here from the stop before. */
+  by?: Transport;
+  /** First stop of another trip in a recap: nothing connects it to the stop before. */
+  cut?: boolean;
 };
+export type Transport = "plane" | "car" | "train" | "boat";
 export type LatLng = { lat: number; lng: number };
 
 const RAD = Math.PI / 180;
@@ -62,7 +69,15 @@ export function centreOf(points: LatLng[]): LatLng | null {
   return Math.hypot(...sum) < 1e-3 * points.length ? null : toLatLng(sum);
 }
 
-export const placeName = (s: Pick<Stop, "state" | "country">) => s.state || s.country;
+export const placeName = (s: Pick<Stop, "city" | "state" | "country">) =>
+  s.city || s.state || s.country;
+/** Where that is: "Delta, Nigeria" for Warri, "Nigeria" for Delta, nothing for Nigeria. */
+export function regionOf({ city, state, country }: Stop) {
+  if (city) return state && state !== city ? `${state}, ${country}` : country;
+  return state ? country : "";
+}
+/** Radians between a stop and the one before it, or 0 when they aren't connected. */
+export const legAngle = (from: Stop, to: Stop) => (to.cut ? 0 : angleBetween(from, to));
 
 const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
 /** "2026-03-12" to "12 Mar 2026", without going through Date so time zones cannot shift the day. */
@@ -79,7 +94,7 @@ export function isValidDate(iso: string) {
 }
 
 export function tripStats(stops: Stop[]) {
-  const km = stops.slice(1).reduce((sum, s, i) => sum + distanceKm(stops[i]!, s), 0);
+  const km = stops.slice(1).reduce((sum, s, i) => sum + (s.cut ? 0 : distanceKm(stops[i]!, s)), 0);
   const dates = stops.map((s) => s.date).sort();
   const first = dates[0];
   const last = dates.at(-1);
@@ -94,6 +109,16 @@ export function tripStats(stops: Stop[]) {
           ? formatDate(first)
           : `${formatDate(first)} – ${formatDate(last)}`,
   };
+}
+
+/** The leg that covers the most ground. */
+export function longestLeg(stops: Stop[]) {
+  let best = { i: 0, angle: 0 };
+  for (let i = 1; i < stops.length; i++) {
+    const angle = legAngle(stops[i - 1]!, stops[i]!);
+    if (angle > best.angle) best = { i, angle };
+  }
+  return best.i ? { ...best, from: stops[best.i - 1]!, to: stops[best.i]! } : null;
 }
 
 export const formatKm = (km: number) => `${Math.round(km).toLocaleString("en-US")} km`;

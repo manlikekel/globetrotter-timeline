@@ -2,9 +2,11 @@ import {
   angleBetween,
   centreOf,
   distanceKm,
+  legAngle,
   lerpGreatCircle,
   type LatLng,
   type Stop,
+  type Transport,
 } from "@/lib/trip";
 
 /*
@@ -33,6 +35,8 @@ export type Shape = {
   media?: number[];
   /** Seconds of film between beats, and when the first one lands. */
   beat?: { period: number; offset: number } | null;
+  /** Cut to the rider's face during longer flights. */
+  closeUps?: boolean;
 };
 export type Timeline = {
   stops: Stop[];
@@ -44,6 +48,8 @@ export type Timeline = {
   nth: number[];
   stamps: boolean;
   media: number[];
+  /** Legs (by the stop they lead to) that cut to a close-up halfway. */
+  closeUps: Set<number>;
 };
 export type Frame = {
   kind: Kind;
@@ -55,6 +61,8 @@ export type Frame = {
   left: number;
   camera: Camera;
   km: number;
+  /** How far through a mid-flight close-up, 0 to 1, or null when not in one. */
+  closeUp: number | null;
 };
 
 const MAX_SECONDS = 150;
@@ -85,10 +93,20 @@ export function buildTimeline(stops: Stop[], shape: Shape = {}): Timeline {
     segments.push({ kind, start: at, dur, i });
     at += dur;
   };
-  const tl: Timeline = { stops, segments, duration: 0, opening, quick, nth, stamps, media };
+  const tl: Timeline = {
+    stops,
+    segments,
+    duration: 0,
+    opening,
+    quick,
+    nth,
+    stamps,
+    media,
+    closeUps: new Set(),
+  };
   if (!stops.length) return tl;
 
-  const angles = stops.slice(1).map((s, i) => angleBetween(stops[i]!, s));
+  const angles = stops.slice(1).map((s, i) => legAngle(stops[i]!, s));
   const legs = angles.map((d) => {
     if (d < 1e-6) return 0;
     return quick ? clamp(0.95 + d * 0.4, 0.95, 1.7) : clamp(2.4 + d * 1.7, 2.4, 6);
@@ -115,6 +133,14 @@ export function buildTimeline(stops: Stop[], shape: Shape = {}): Timeline {
   const room = (quick ? QUICK_SECONDS : MAX_SECONDS) - first - last;
   const k = clamp(room / body, quick ? 0.55 : 0.1, 1);
 
+  if (shape.closeUps && !quick) {
+    const long = angles.flatMap((d, i) =>
+      d > 0.12 && (stops[i + 1]!.by ?? "plane") === "plane" && legs[i]! * k > 2 ? [i + 1] : [],
+    );
+    // Every flight on a short trip, every other one on a long trip.
+    tl.closeUps = new Set(long.length > 6 ? long.filter((_, n) => n % 2 === 0) : long);
+  }
+
   push(teaser ? "hook" : "intro", first, teaser ? longest + 1 : 0);
   push("stay", stays[0]! * k, 0);
   legs.forEach((dur, i) => {
@@ -137,9 +163,29 @@ export function buildTimeline(stops: Stop[], shape: Shape = {}): Timeline {
 
 export type Cue = {
   at: number;
-  kind: "whoosh" | "tear" | "flight" | "land" | "ding" | "stamp" | "photo" | "finale";
+  kind:
+    | "whoosh"
+    | "tear"
+    | "flight"
+    | "drive"
+    | "rail"
+    | "sail"
+    | "land"
+    | "beep"
+    | "bell"
+    | "horn"
+    | "ding"
+    | "stamp"
+    | "photo"
+    | "finale";
   /** How long the sound lasts, for the ones that follow the picture. */
   dur?: number;
+};
+const RIDE: Record<Transport, [Cue["kind"], Cue["kind"]]> = {
+  plane: ["flight", "land"],
+  car: ["drive", "beep"],
+  train: ["rail", "bell"],
+  boat: ["sail", "horn"],
 };
 /** Everything that should make a sound, in time order. */
 export function cuesOf(tl: Timeline): Cue[] {
@@ -150,10 +196,13 @@ export function cuesOf(tl: Timeline): Cue[] {
       if (tl.opening === "ticket") cues.push({ at: s.start + tearAt(tl), kind: "tear" });
       cues.push({ at: s.start + Math.max(0, s.dur - 1.6), kind: "whoosh", dur: 1.6 });
     }
-    if (s.kind === "fly")
-      cues.push({ at: s.start, kind: "flight", dur: s.dur }, { at: s.start + s.dur, kind: "land" });
+    if (s.kind === "fly") {
+      const [going, arriving] = RIDE[tl.stops[s.i]!.by ?? "plane"];
+      cues.push({ at: s.start, kind: going, dur: s.dur }, { at: s.start + s.dur, kind: arriving });
+    }
     if (s.kind === "stay") {
-      if (s.i > 0) cues.push({ at: s.start + 0.22, kind: "ding" });
+      if (s.i > 0 && (tl.stops[s.i]!.by ?? "plane") === "plane")
+        cues.push({ at: s.start + 0.22, kind: "ding" });
       if (tl.stamps && tl.nth[s.i]) cues.push({ at: s.start + stampAt(tl), kind: "stamp" });
       for (let n = 0; n < tl.media[s.i]!; n++) {
         const t = photoAt(tl, n);
@@ -163,6 +212,22 @@ export function cuesOf(tl: Timeline): Cue[] {
     if (s.kind === "outro") cues.push({ at: s.start, kind: "finale", dur: s.dur });
   }
   return cues.sort((a, b) => a.at - b.at);
+}
+
+export type Mood = "smile" | "wow" | "doze" | "cold" | "cheer";
+/** How the rider feels right now: gripping on at take-off, then something to suit the leg. */
+export function moodAt(tl: Timeline, f: Frame): Mood {
+  if (f.kind === "stay" || f.kind === "outro") return "cheer";
+  if (f.kind !== "fly") return "smile";
+  const here = tl.stops[f.i]!;
+  if ((here.by ?? "plane") === "plane" && f.p < 0.14) return "wow";
+  if (f.closeUp === null) return "smile";
+  // Winter is December to February up north and June to August down south.
+  const month = Number(here.date.slice(5, 7));
+  const winter = here.lat > 0 ? [12, 1, 2].includes(month) : [6, 7, 8].includes(month);
+  const lat = Math.abs(here.lat);
+  if (lat > 62 || (winter && lat > 42)) return "cold";
+  return legAngle(tl.stops[f.i - 1]!, here) > 0.8 ? "doze" : "cheer";
 }
 
 /** What the cockpit would show. Heights and speeds are a believable profile, not real flight data. */
@@ -184,7 +249,9 @@ export function flightData(a: LatLng, b: LatLng, p: number) {
   };
 }
 
-const near = (s: LatLng): Camera => ({ lat: s.lat, lng: s.lng, alt: 0.95, tilt: 36 });
+/** How high to film a leg from: city hops need to be seen from much closer than ocean crossings. */
+export const heightFor = (angle: number) => (angle ? clamp(0.15 + angle * 2.6, 0.18, 0.95) : 0.95);
+const near = (s: LatLng, alt = 0.95): Camera => ({ lat: s.lat, lng: s.lng, alt, tilt: 36 });
 
 function blend(a: Camera, b: Camera, t: number): Camera {
   return { ...lerpGreatCircle(a, b, t), alt: mix(a.alt, b.alt, t), tilt: mix(a.tilt, b.tilt, t) };
@@ -194,12 +261,13 @@ function blend(a: Camera, b: Camera, t: number): Camera {
 export function overview(stops: LatLng[]): Camera {
   const c = centreOf(stops) ?? stops.at(-1) ?? { lat: 15, lng: 10 };
   const spread = Math.max(0, ...stops.map((s) => angleBetween(c, s)));
-  return { ...c, lat: clamp(c.lat, -55, 55), alt: clamp(1.3 + spread * 1.1, 1.3, 2.4), tilt: 0 };
+  return { ...c, lat: clamp(c.lat, -55, 55), alt: clamp(0.35 + spread * 2.7, 0.45, 2.4), tilt: 0 };
 }
 
 export function flightCamera(a: LatLng, b: LatLng, p: number): Camera {
-  const lift = Math.sin(Math.PI * p) * Math.min(1.35, angleBetween(a, b) * 0.75);
-  return { ...lerpGreatCircle(a, b, p), alt: 0.95 + lift, tilt: 36 - lift * 14 };
+  const angle = angleBetween(a, b);
+  const lift = Math.sin(Math.PI * p) * Math.min(1.35, angle * 0.75);
+  return { ...lerpGreatCircle(a, b, p), alt: heightFor(angle) + lift, tilt: 36 - lift * 14 };
 }
 
 /** How far the parked plane has turned towards its next leg. */
@@ -216,7 +284,13 @@ export function frameAt(tl: Timeline, time: number): Frame {
   const from = stops[seg.i - 1] ?? here;
   const p = seg.kind === "fly" ? glide(raw) : seg.kind === "hook" ? mix(0.26, 0.62, raw) : 1;
 
-  let camera = near(here);
+  // Between legs, ease from the height of the one that just ended to the one coming up.
+  const arrived = seg.i > 0 ? legAngle(from, here) : 0;
+  const next = stops[seg.i + 1];
+  const leaving = next ? legAngle(here, next) : 0;
+  const low = heightFor(arrived || leaving);
+  const high = heightFor(leaving || arrived);
+  let camera = near(here, seg.kind === "stay" ? mix(low, high, glide(raw)) : low);
   if (seg.kind === "fly") camera = flightCamera(from, here, p);
   else if (seg.kind === "hook")
     // Low and close behind the plane: the film opens mid-flight, then cuts to the start.
@@ -228,16 +302,25 @@ export function frameAt(tl: Timeline, time: number): Frame {
   else if (seg.kind === "intro")
     camera = blend(
       { lat: here.lat * 0.4, lng: here.lng - 55, alt: 2.5, tilt: 0 },
-      near(here),
+      near(here, low),
       ease(raw),
     );
   else if (seg.kind === "outro") {
     const wide = overview(stops);
-    camera = blend(near(here), { ...wide, lng: wide.lng + raw * 8 }, glide(Math.min(1, raw * 1.4)));
+    camera = blend(
+      near(here, low),
+      { ...wide, lng: wide.lng + raw * 8 },
+      glide(Math.min(1, raw * 1.4)),
+    );
   }
 
   let km = 0;
-  for (let i = 1; i < seg.i; i++) km += distanceKm(stops[i - 1]!, stops[i]!);
-  if (seg.i > 0) km += distanceKm(from, here) * p;
-  return { kind: seg.kind, i: seg.i, p, into, left: seg.dur - into, camera, km };
+  for (let i = 1; i < seg.i; i++) km += stops[i]!.cut ? 0 : distanceKm(stops[i - 1]!, stops[i]!);
+  if (seg.i > 0 && !here.cut) km += distanceKm(from, here) * p;
+  const [open, shut] = [0.36, 0.68];
+  const closeUp =
+    seg.kind === "fly" && tl.closeUps.has(seg.i) && raw > open && raw < shut
+      ? (raw - open) / (shut - open)
+      : null;
+  return { kind: seg.kind, i: seg.i, p, into, left: seg.dur - into, camera, km, closeUp };
 }

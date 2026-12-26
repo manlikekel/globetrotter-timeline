@@ -3,10 +3,11 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Line2 } from "three/addons/lines/Line2.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
-import { angleBetween, lerpGreatCircle, type LatLng } from "@/lib/trip";
+import { angleBetween, lerpGreatCircle, type LatLng, type Stop, type Transport } from "@/lib/trip";
 import { DEFAULT_STUDIO, type Mood, type Rider } from "@/lib/studio";
-import { createPlane, planeGeometry, planeGirth, type Paint } from "./plane";
-import { RiderModel } from "./rider";
+import { createPlane, type Paint } from "./plane";
+import { RiderModel, type Hat } from "./rider";
+import { seatOn, vehicleGeometry } from "./vehicles";
 import {
   airFragment,
   airVertex,
@@ -15,7 +16,7 @@ import {
   globeFragment,
   globeVertex,
 } from "./shaders";
-import type { Camera } from "./timeline";
+import type { Camera, Mood as Feeling } from "./timeline";
 import { unwrap } from "./rings";
 
 const R = 100;
@@ -87,10 +88,17 @@ export function toWorld({ lat, lng }: LatLng, radius = R, out = new THREE.Vector
 }
 
 /** Flight height above the ground at fraction t of a leg spanning `angle` radians. */
-const cruise = (angle: number, t: number) =>
-  1.6 + Math.sin(Math.PI * t) ** 0.85 * Math.min(34, 1.2 + angle * 13);
-const alongLeg = (a: LatLng, b: LatLng, angle: number, t: number, out?: THREE.Vector3) =>
-  toWorld(lerpGreatCircle(a, b, t), R + cruise(angle, t), out);
+const cruise = (angle: number, t: number, by: Transport) =>
+  // Everything but the plane stays on the ground, just clear of the hills.
+  by !== "plane" ? 1.6 : 1.6 + Math.sin(Math.PI * t) ** 0.85 * Math.min(34, 1.2 + angle * 13);
+const alongLeg = (
+  a: LatLng,
+  b: LatLng,
+  angle: number,
+  t: number,
+  by: Transport,
+  out?: THREE.Vector3,
+) => toWorld(lerpGreatCircle(a, b, t), R + cruise(angle, t, by), out);
 
 type Borders = {
   scale: [number, number];
@@ -113,9 +121,13 @@ export class GlobeScene {
   private plane = createPlane(DEFAULT_STUDIO);
   private paint = "";
   private rider: RiderModel | null = null;
+  private saddle = new THREE.Group();
   private riderLook = "";
-  /** Seconds, and whether the rider is waving: set before each render. */
-  act = { time: 0, waving: false };
+  /** Seconds, and how the rider feels: set before each render. */
+  act: { time: number; mood: Feeling } = { time: 0, mood: "smile" };
+  private by: Transport = "plane";
+  private look3d: Paint = DEFAULT_STUDIO;
+  private shapes = new Map<Transport, THREE.BufferGeometry>();
   /** How big the plane is on screen: 0 for its usual size, or a share of the picture. */
   private closeUp = 0;
   private look = LOOKS.day;
@@ -191,6 +203,8 @@ export class GlobeScene {
     this.shadow.renderOrder = 2;
     this.plane.renderOrder = 5;
     this.plane.visible = this.shadow.visible = false;
+    this.plane.add(this.saddle);
+    this.shapes.set("plane", this.plane.geometry);
     this.scene.add(this.shadow, this.plane);
 
     this.controls = new OrbitControls(this.camera, canvas);
@@ -199,7 +213,7 @@ export class GlobeScene {
       enableDamping: true,
       dampingFactor: 0.08,
       rotateSpeed: 0.45,
-      minDistance: 165,
+      minDistance: 122,
       maxDistance: 480,
       autoRotateSpeed: 0.35,
     });
@@ -209,28 +223,54 @@ export class GlobeScene {
     this.ready.catch(() => {});
   }
 
-  /** Repaints or swaps the aircraft. */
+  /** Repaints or swaps the aircraft (and the other vehicles, which share its colours). */
   setAircraft(paint: Paint) {
     const key = `${paint.plane} ${paint.body} ${paint.accent}`;
     if (key === this.paint) return;
     this.paint = key;
-    this.plane.geometry.dispose();
-    this.plane.geometry = planeGeometry(paint);
+    this.look3d = paint;
+    this.shapes.forEach((g) => g.dispose());
+    this.shapes.clear();
+    this.ride(this.by, true);
+  }
+  /** Swaps to the vehicle used on this leg. */
+  private ride(by: Transport, force = false) {
+    if (by === this.by && !force) return;
+    this.by = by;
+    let shape = this.shapes.get(by);
+    if (!shape) this.shapes.set(by, (shape = vehicleGeometry(by, this.look3d)));
+    this.plane.geometry = shape;
+    this.seat();
+  }
+  private seat() {
+    if (!this.rider) return;
+    const { y, z, scale } = seatOn(this.by, this.look3d);
+    this.saddle.position.set(0, y, z);
+    this.saddle.scale.setScalar(scale);
+  }
+  wearHat(hat: Hat | null) {
+    this.rider?.wear(hat);
+  }
+  /** Where words beside the rider's head go, in device pixels. */
+  headSpot() {
+    if (!this.rider || !this.plane.visible) return null;
+    const v = this.rider.crown().project(this.camera);
+    const { width, height } = this.renderer.domElement;
+    return { x: ((v.x + 1) / 2) * width, y: ((1 - v.y) / 2) * height };
   }
 
-  setRider(look: Rider, paint: Paint) {
+  setRider(look: Rider) {
     const key = JSON.stringify(look);
     if (key !== this.riderLook) {
       this.riderLook = key;
       if (this.rider) {
-        this.plane.remove(this.rider.group);
+        this.saddle.remove(this.rider.group);
         this.rider.dispose();
       }
       this.rider = look.on ? new RiderModel(look) : null;
-      if (this.rider) this.plane.add(this.rider.group);
+      if (this.rider) this.saddle.add(this.rider.group);
     }
-    // Sit on top of whichever fuselage this is.
-    this.rider?.group.position.setY(planeGirth(paint.plane) - 0.058);
+    this.seat();
   }
 
   /** Films the plane from just ahead of its nose, with the world behind. `at` runs 0 to 1. */
@@ -424,11 +464,11 @@ export class GlobeScene {
     this.scene.add(this.visitedLines);
   }
 
-  private makeLeg(a: LatLng, b: LatLng, style: LegStyle): Leg {
+  private makeLeg(a: LatLng, b: LatLng, style: LegStyle, by: Transport): Leg {
     const angle = angleBetween(a, b);
     const steps = Math.round(48 + angle * 60);
     const pts: number[] = [];
-    for (let i = 0; i <= steps; i++) pts.push(...alongLeg(a, b, angle, i / steps).toArray());
+    for (let i = 0; i <= steps; i++) pts.push(...alongLeg(a, b, angle, i / steps, by).toArray());
     const geometry = new LineGeometry();
     geometry.setPositions(pts);
     const make = (width: number, opacity: number, colour: string) => {
@@ -464,19 +504,22 @@ export class GlobeScene {
     leg.glow.material.dispose();
   }
 
-  setRoute(stops: LatLng[]) {
+  setRoute(stops: Stop[]) {
     this.legs.forEach((l) => this.dropLeg(l));
-    this.legs = stops.slice(1).map((s, i) => this.makeLeg(stops[i]!, s, "route"));
+    this.legs = stops.slice(1).map((s, i) =>
+      // Separate trips in a recap get an empty leg between them.
+      this.makeLeg(s.cut ? s : stops[i]!, s, "route", s.by ?? "plane"),
+    );
     this.dots.forEach((d) => {
       this.scene.remove(d);
       d.children.forEach((c) => release(c as THREE.Mesh));
     });
     this.dots = stops.map((s) => this.makeDot(s));
   }
-  setDraft(from: LatLng | null, to: LatLng | null) {
+  setDraft(from: LatLng | null, to: LatLng | null, by: Transport = "plane") {
     if (this.draft) this.dropLeg(this.draft);
     this.draft =
-      from && to && angleBetween(from, to) > 1e-6 ? this.makeLeg(from, to, "draft") : null;
+      from && to && angleBetween(from, to) > 1e-6 ? this.makeLeg(from, to, "draft", by) : null;
   }
 
   private makeDot(at: LatLng) {
@@ -517,7 +560,8 @@ export class GlobeScene {
   }
 
   /** Puts the plane a fraction `p` along the way from a to b, nose forward. */
-  setPlane(a: LatLng | null, b: LatLng | null, p = 1) {
+  setPlane(a: LatLng | null, b: LatLng | null, p = 1, by: Transport = "plane") {
+    this.ride(by);
     this.plane.visible = this.shadow.visible = !!a;
     if (!a) return;
     const to = b ?? a;
@@ -526,10 +570,10 @@ export class GlobeScene {
     const up = new THREE.Vector3();
     const ahead = new THREE.Vector3();
     if (angle > 1e-6) {
-      alongLeg(a, to, angle, p, pos);
+      alongLeg(a, to, angle, p, by, pos);
       const e = 0.01;
-      alongLeg(a, to, angle, Math.min(1, p + e), ahead).sub(
-        alongLeg(a, to, angle, Math.max(0, p - e)),
+      alongLeg(a, to, angle, Math.min(1, p + e), by, ahead).sub(
+        alongLeg(a, to, angle, Math.max(0, p - e), by),
       );
       up.copy(pos).normalize();
       // Follow the climb and descent gently instead of pointing at the sky.
@@ -557,16 +601,16 @@ export class GlobeScene {
     this.shadow.userData["height"] = pos.length() - R;
   }
 
-  /** Parks the plane at `at`, turning from its arrival heading to its departure heading. */
-  parkPlane(before: LatLng | null, at: LatLng, next: LatLng | null, turn: number) {
-    const inbound = before && angleBetween(before, at) > 1e-6;
-    const outbound = next && angleBetween(at, next) > 1e-6;
-    if (inbound) this.setPlane(before, at, 1);
-    else if (outbound) this.setPlane(at, next, 0);
-    else this.setPlane(at, null);
+  /** Parks at `at`, turning from the arrival heading (and vehicle) to the departure one. */
+  parkPlane(before: LatLng | null, at: Stop, next: Stop | null, turn: number) {
+    const inbound = before && !at.cut && angleBetween(before, at) > 1e-6;
+    const outbound = next && !next.cut && angleBetween(at, next) > 1e-6;
+    if (inbound) this.setPlane(before, at, 1, at.by);
+    else if (outbound) this.setPlane(at, next, 0, next.by);
+    else this.setPlane(at, null, 1, at.by);
     if (!inbound || !outbound || turn <= 0) return;
     const arriving = this.plane.quaternion.clone();
-    this.setPlane(at, next, 0);
+    this.setPlane(at, next, 0, turn < 0.5 ? at.by : next.by);
     this.plane.quaternion.slerpQuaternions(arriving, this.plane.quaternion.clone(), turn);
   }
 
@@ -651,14 +695,15 @@ export class GlobeScene {
       d.scale.setScalar(unit(d.position) * 6);
     }
     if (this.plane.visible) {
-      const usual = this.rider ? 104 : 62;
+      // Ground trips are short, so their vehicles are drawn smaller than the gap they cross.
+      const usual = (this.rider ? 104 : 62) * (this.by === "plane" ? 1 : 0.66);
       const picture = Math.min(this.renderer.domElement.width, height) / this.ui;
       const size = unit(this.plane.position) * (this.closeUp ? picture * this.closeUp : usual);
       this.plane.scale.setScalar(size);
       this.plane.updateMatrixWorld();
       this.rider?.pose(
         this.act.time,
-        this.act.waving,
+        this.act.mood,
         this.rider.group.worldToLocal(cam.position.clone()),
       );
       const s = this.shadow;
@@ -679,6 +724,7 @@ export class GlobeScene {
     this.disposed = true;
     this.controls.dispose();
     this.rider?.dispose();
+    this.shapes.forEach((g) => g.dispose());
     this.scene.traverse((o) => release(o as THREE.Mesh));
     for (const u of Object.values(this.globe.uniforms))
       if (u.value instanceof THREE.Texture) u.value.dispose();

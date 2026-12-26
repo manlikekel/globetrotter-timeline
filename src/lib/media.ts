@@ -1,7 +1,16 @@
 /*
- * Photos, clips and songs stay on this device (IndexedDB) and are never uploaded.
+ * Photos, clips and songs are kept on this device (IndexedDB). Signed-in travellers' photos and
+ * clips are also copied to their private cloud folder: see cloud.ts.
  */
-export type SavedMedia = { id: string; tripId: string; stopId: string; clip: boolean; blob: Blob };
+export type SavedMedia = {
+  id: string;
+  tripId: string;
+  stopId: string;
+  clip: boolean;
+  blob: Blob;
+  /** Already copied to the cloud. */
+  synced?: boolean;
+};
 export type SavedSong = { tripId: string; name: string; blob: Blob };
 export type LoadedMedia = {
   id: string;

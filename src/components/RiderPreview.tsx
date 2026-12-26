@@ -32,7 +32,7 @@ export default function RiderPreview({ studio }: { studio: Studio }) {
     const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     let id = 0;
     const tick = (now: number) => {
-      model.pose((now - start) / 1000, true, camera.position);
+      model.pose((now - start) / 1000, "cheer", camera.position);
       renderer.render(scene, camera);
       if (!still) id = requestAnimationFrame(tick);
     };

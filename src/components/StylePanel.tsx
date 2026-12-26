@@ -136,8 +136,11 @@ const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60))
 export function StylePanel({
   stops,
   kit,
+  caption = "",
 }: {
   stops: Stop[];
+  /** Used when the traveller leaves the intro caption empty. */
+  caption?: string;
   kit: ReturnType<typeof useTripStudio>;
 }) {
   const { studio, change, song } = kit;
@@ -155,7 +158,7 @@ export function StylePanel({
         <Field
           label="Intro caption"
           maxLength={90}
-          placeholder={suggestHook(stops)}
+          placeholder={caption || suggestHook(stops)}
           value={studio.hook}
           onChange={(e) => change({ hook: e.target.value })}
         />
@@ -239,6 +242,18 @@ export function StylePanel({
                 onChange={(headwear) => ride({ headwear })}
               />
             </div>
+            <Toggle
+              label="Close-ups and reactions"
+              hint="Dozing on long flights, shivering in the cold"
+              on={rider.reactions}
+              onChange={(reactions) => ride({ reactions })}
+            />
+            <Toggle
+              label="A hat from every country"
+              hint="Worn after each stamp, in its flag's colours"
+              on={rider.hats}
+              onChange={(hats) => ride({ hats })}
+            />
             <div className="flex gap-4 text-sm">
               {(["jacket", "hairColour"] as const).map((part) => (
                 <label key={part} className="flex cursor-pointer items-center gap-2">
@@ -277,7 +292,7 @@ export function StylePanel({
         </div>
       </Section>
 
-      <Section title="Plane">
+      <Section title="Vehicles">
         <div role="radiogroup" aria-label="Plane" className="grid grid-cols-2 gap-1.5">
           {PLANES.map((p) => (
             <button

@@ -1,4 +1,4 @@
-import { formatDate, formatKm, placeName, tripStats, type Stop } from "@/lib/trip";
+import { formatDate, formatKm, placeName, regionOf, tripStats, type Stop } from "@/lib/trip";
 import type { Frame } from "./timeline";
 
 export type Ctx = CanvasRenderingContext2D;
@@ -151,7 +151,7 @@ export function drawCaptions(g: Ctx, ui: number, stops: Stop[], f: Frame, film: 
   } else g.fillText(fit(g, placeName(s), serif, 52 * ui, max), pad, base - 28 * ui);
   g.fillStyle = AMBER;
   const under = [
-    s.state && f.kind === "stay" ? s.country : "",
+    f.kind === "stay" ? regionOf(s) : "",
     formatDate(s.date),
     wide ? "" : formatKm(f.km),
   ];

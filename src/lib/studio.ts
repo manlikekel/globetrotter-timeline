@@ -1,4 +1,4 @@
-/** Everything about how a trip's film looks and sounds. Kept on this device, per trip. */
+/** Everything about how a trip's film looks and sounds. One per trip. */
 export type Opening = "hook" | "ticket" | "title";
 export type Mood = "day" | "night" | "vintage" | "neon";
 export type PlaneId = "crj200" | "e190" | "global7500" | "light";
@@ -11,6 +11,10 @@ export type Rider = {
   eyewear: "none" | "glasses" | "shades" | "goggles";
   headwear: "none" | "headset" | "cap" | "helmet";
   jacket: string;
+  /** Close-ups with reactions during flights. */
+  reactions: boolean;
+  /** Hats in the colours of each country visited. */
+  hats: boolean;
 };
 export type Studio = {
   /** The cartoon traveller riding on top of the plane. */
@@ -45,6 +49,8 @@ export const DEFAULT_STUDIO: Studio = {
     eyewear: "goggles",
     headwear: "none",
     jacket: "#ffb703",
+    reactions: true,
+    hats: true,
   },
   opening: "hook",
   hook: "",
@@ -79,26 +85,54 @@ export const MOODS: { id: Mood; name: string; swatch: string }[] = [
   { id: "neon", name: "Neon", swatch: "linear-gradient(135deg,#12052e,#ff2fb9 60%,#21e6ff)" },
 ];
 
+/** Fills gaps and drops anything unknown, so old, damaged or shared settings can't break a film. */
+export function cleanStudio(raw: unknown): Studio {
+  const out = structuredClone(DEFAULT_STUDIO);
+  const saved = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const take = <T extends object>(into: T, from: Record<string, unknown>) => {
+    for (const k of Object.keys(into) as (keyof T & string)[]) {
+      const v = from[k];
+      if (typeof v !== typeof into[k] || typeof v === "object") continue;
+      const ok =
+        typeof v === "string"
+          ? k in COLOURS
+            ? /^#[0-9a-f]{6}$/i.test(v)
+            : !(k in CHOICES) || CHOICES[k]!.includes(v)
+          : typeof v !== "number" || (Number.isFinite(v) && v >= 0);
+      if (ok) into[k] = (typeof v === "string" ? v.slice(0, 120) : v) as T[typeof k];
+    }
+  };
+  take(out, saved);
+  if (saved["rider"] && typeof saved["rider"] === "object")
+    take(out.rider, saved["rider"] as Record<string, unknown>);
+  return out;
+}
+const COLOURS = { skin: 1, hairColour: 1, jacket: 1, body: 1, accent: 1 };
+const CHOICES: Record<string, string[]> = {
+  opening: ["hook", "ticket", "title"],
+  cut: ["full", "quick"],
+  plane: PLANES.map((p) => p.id),
+  mood: MOODS.map((m) => m.id),
+  hair: ["low", "afro", "locs", "long", "bald"],
+  beard: ["none", "moustache", "goatee", "full"],
+  eyewear: ["none", "glasses", "shades", "goggles"],
+  headwear: ["none", "headset", "cap", "helmet"],
+};
+
+/** Style plus when it was last changed, so the newest device wins. */
+export type SavedStudio = { studio: Studio; savedAt: number };
 const key = (tripId: string) => `flightpath:studio:${tripId}`;
-export function loadStudio(tripId: string): Studio {
+export function loadStudio(tripId: string): SavedStudio {
   try {
-    const saved = JSON.parse(localStorage.getItem(key(tripId)) ?? "{}") as Partial<Studio>;
-    const out = {
-      ...DEFAULT_STUDIO,
-      ...saved,
-      rider: { ...DEFAULT_STUDIO.rider, ...saved.rider },
-    };
-    // A retired option must not break the film.
-    if (!PLANES.some((p) => p.id === out.plane)) out.plane = DEFAULT_STUDIO.plane;
-    if (!MOODS.some((m) => m.id === out.mood)) out.mood = DEFAULT_STUDIO.mood;
-    return out;
+    const raw = JSON.parse(localStorage.getItem(key(tripId)) ?? "{}") as Record<string, unknown>;
+    return { studio: cleanStudio(raw), savedAt: Number(raw["savedAt"]) || 0 };
   } catch {
-    return DEFAULT_STUDIO;
+    return { studio: DEFAULT_STUDIO, savedAt: 0 };
   }
 }
-export function saveStudio(tripId: string, studio: Studio) {
+export function saveStudio(tripId: string, { studio, savedAt }: SavedStudio) {
   try {
-    localStorage.setItem(key(tripId), JSON.stringify(studio));
+    localStorage.setItem(key(tripId), JSON.stringify({ ...studio, savedAt }));
   } catch {
     // Private browsing: the choices last until the tab closes.
   }

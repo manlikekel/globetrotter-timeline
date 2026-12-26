@@ -11,6 +11,7 @@ export function filmOf(stops: Stop[], studio: Studio, media: LoadedMedia[], song
     cut: studio.cut,
     stamps: studio.stamps,
     media: stops.map((s) => media.filter((m) => m.stopId === s.id).length),
+    closeUps: studio.rider.on && studio.rider.reactions,
     beat: studio.beat ? beatFrom(song, studio.musicStart) : null,
   });
 }
